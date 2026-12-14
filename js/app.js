@@ -5,13 +5,12 @@ import { STATUSES } from './store.js';
 import * as rawg from './rawg.js';
 import { sync } from './sync.js';
 import { renderStats } from './stats.js';
-import { setupSteam, renderSteamView, refreshEnrichLine, onSyncChange as steamOnSync, normKey, steamLine, storeUrl } from './steam.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
   ratingText, starsText, download, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 // ---------- Настройки ----------
 
@@ -54,7 +53,7 @@ mqLight.addEventListener('change', applyTheme);
 
 // ---------- Состояние экранов ----------
 
-const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', stats: 'Статистика', settings: 'Настройки', steam: 'Steam' };
+const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', stats: 'Статистика', settings: 'Настройки' };
 const ui = {
   library: { q: '', status: 'all', sort: 'updated', platform: '', year: '' },
   backlog: { q: '', sort: 'added', platform: '' },
@@ -109,14 +108,12 @@ function render() {
   const root = $('#view');
   if (v === 'stats') { listCtx = null; renderStatsView(root); }
   else if (v === 'settings') { listCtx = null; renderSettings(root); }
-  else if (v === 'steam') { listCtx = null; renderSteamView(root); }
   else renderList(root, v);
 }
 
 function onDataChange() {
   const v = currentView();
-  if (v === 'steam') refreshEnrichLine();
-  else if (v === 'stats') renderStatsView($('#view'));
+  if (v === 'stats') renderStatsView($('#view'));
   else if (v === 'settings') refreshDataSection();
   else if (listCtx && listCtx.view === v) updateList();
   else render();
@@ -219,9 +216,7 @@ function emptyState(view, total) {
     h('div', { class: 'empty-ic', html: ICONS.gamepad }),
     h('div', { class: 'empty-title' }, texts[0]),
     h('p', {}, texts[1]),
-    h('div', { class: 'btn-row center' },
-      h('button', { type: 'button', class: 'btn primary', onclick: startAdd }, h('span', { class: 'ic', html: ICONS.plus }), 'Добавить игру'),
-      view === 'library' ? h('a', { class: 'btn ghost', href: '#/steam' }, 'Загрузить из Steam') : null),
+    h('button', { type: 'button', class: 'btn primary', onclick: startAdd }, h('span', { class: 'ic', html: ICONS.plus }), 'Добавить игру'),
     !cfg.rawgKey && view === 'library'
       ? h('p', { class: 'muted small' }, 'Чтобы игры находились по названию вместе с обложками, вставьте ключ RAWG в ', h('a', { href: '#/settings' }, 'Настройках'), '.')
       : null);
@@ -285,7 +280,6 @@ function newGame(patch) {
     id: uid(), title: '', status: 'completed', rating: 0, platform: '', platforms: [], genres: [],
     year: null, cover: '', coverAlt: '', images: [], rawgId: null, rawgSlug: '',
     startedAt: '', finishedAt: '', hours: null, favorite: false, review: '', notes: '', deleted: false,
-    steam: null,
     ...patch,
   };
 }
@@ -485,11 +479,7 @@ function openEditor(game, { isNew = false } = {}) {
         coverBox,
         h('button', { type: 'button', class: 'btn ghost small', onclick: () => openCoverPicker(draft, () => editorCtx.refreshCover()) },
           h('span', { class: 'ic', html: ICONS.image }), 'Сменить обложку'),
-        draft.rawgSlug ? h('a', { class: 'muted small ext', href: rawg.rawgPage(draft.rawgSlug), target: '_blank', rel: 'noopener' }, 'Страница на RAWG', h('span', { class: 'ic', html: ICONS.external })) : null,
-        draft.steam ? h('div', { class: 'steam-info' },
-          h('a', { class: 'muted small ext', href: storeUrl(draft.steam.appId), target: '_blank', rel: 'noopener' }, 'Страница в Steam', h('span', { class: 'ic', html: ICONS.external })),
-          h('span', { class: 'muted small' }, steamLine(draft.steam)),
-          draft.steam.hint ? h('span', { class: 'muted small' }, `Достижение за финал: «${draft.steam.hint}»`) : null) : null),
+        draft.rawgSlug ? h('a', { class: 'muted small ext', href: rawg.rawgPage(draft.rawgSlug), target: '_blank', rel: 'noopener' }, 'Страница на RAWG', h('span', { class: 'ic', html: ICONS.external })) : null),
       h('div', { class: 'editor-fields' },
         field('Название', title),
         !draft.rawgId && cfg.rawgKey
@@ -709,7 +699,6 @@ function renderSettings(root) {
     h('div', { class: 'settings' },
       h('section', { class: 'panel', id: 'sync-section' }),
       rawgSection(),
-      steamSection(),
       installSection(),
       themeSection(),
       h('section', { class: 'panel', id: 'data-section' }),
@@ -816,13 +805,6 @@ function rawgSection() {
     status);
 }
 
-function steamSection() {
-  return h('section', { class: 'panel' },
-    h('h2', {}, 'Библиотека Steam'),
-    h('p', {}, 'Загрузите игры из Steam с часами и достижениями — приложение подскажет, какие из них, похоже, пройдены. Нужны синхронизация и функция steam в Supabase (шаг 6 инструкции).'),
-    h('a', { class: 'btn ghost', href: '#/steam' }, 'Открыть импорт из Steam'));
-}
-
 function installSection() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -884,7 +866,6 @@ function exportCsv() {
     ['Оценка из 5', (g) => (g.rating ? ratingText(g.rating) : '')], ['Платформа', (g) => g.platform || ''],
     ['Год выхода', (g) => g.year || ''], ['Начал', (g) => g.startedAt || ''], ['Закончил', (g) => g.finishedAt || ''],
     ['Часов', (g) => (g.hours ?? '')], ['Избранное', (g) => (g.favorite ? 'да' : '')],
-    ['Steam AppID', (g) => (g.steam ? g.steam.appId : '')],
     ['Жанры', (g) => (g.genres || []).join(', ')], ['Отзыв', (g) => g.review || ''], ['Заметки', (g) => g.notes || ''],
   ];
   const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
@@ -908,69 +889,6 @@ async function importJson(file) {
   sync.schedule();
   toast(toSave.length ? `Загружено: ${toSave.length} ${plural(toSave.length, ['игра', 'игры', 'игр'])}` : 'Новых игр в файле нет — всё уже на месте');
 }
-
-// ---------- Год и жанры из RAWG для игр без них (после импорта из Steam) ----------
-
-const enrich = { queue: [], running: false, done: 0, total: 0, found: 0 };
-
-function enqueueEnrich(ids) {
-  const fresh = ids.filter((id) => !enrich.queue.includes(id));
-  enrich.queue.push(...fresh);
-  enrich.total += fresh.length;
-  refreshEnrichLine();
-  if (!enrich.running) runEnrich();
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function runEnrich() {
-  const key = cfg.rawgKey;
-  if (!key) { enrich.queue = []; enrich.total = 0; return; }
-  enrich.running = true;
-  while (enrich.queue.length) {
-    const id = enrich.queue.shift();
-    const g = store.games.get(id);
-    if (g && !g.deleted && !g.rawgId) {
-      try {
-        const list = await rawg.searchGames(key, g.title);
-        const m = list.find((r) => normKey(r.title) === normKey(g.title));
-        const cur = store.games.get(id);
-        if (m) {
-          enrich.found++;
-          await store.saveGame({
-            ...cur,
-            rawgId: m.rawgId,
-            rawgSlug: m.rawgSlug,
-            year: cur.year || m.year,
-            genres: cur.genres && cur.genres.length ? cur.genres : m.genres,
-            platforms: m.platforms,
-            images: [...new Set([...(cur.images || []), m.image, ...m.shots].filter(Boolean))],
-            cover: cur.cover || m.image,
-          });
-        } else {
-          await store.saveGame({ ...cur, rawgTried: true });
-        }
-      } catch (e) {
-        if (e.kind === 'key') break;
-      }
-      await sleep(350);
-    }
-    enrich.done++;
-    refreshEnrichLine();
-  }
-  const { found, total } = enrich;
-  Object.assign(enrich, { queue: [], running: false, done: 0, total: 0, found: 0 });
-  sync.schedule();
-  refreshEnrichLine();
-  if (total) toast(`Год и жанры из RAWG: нашлись для ${found} из ${total}`);
-}
-
-setupSteam({
-  newGame,
-  rawgKey: () => cfg.rawgKey,
-  enqueueEnrich,
-  enrichState: () => ({ running: enrich.running, done: enrich.done, total: enrich.total }),
-});
 
 // ---------- Верхняя панель, подсказки, запуск ----------
 
@@ -1040,7 +958,7 @@ async function init() {
   }
 
   store.onChange(onDataChange);
-  sync.onChange(() => { updateSyncButton(); if (currentView() === 'settings') refreshSyncSection(); if (currentView() === 'steam') steamOnSync(); });
+  sync.onChange(() => { updateSyncButton(); if (currentView() === 'settings') refreshSyncSection(); });
   addEventListener('hashchange', () => { render(); $('#view').focus({ preventScroll: true }); scrollTo(0, 0); });
   render();
   updateSyncButton();
