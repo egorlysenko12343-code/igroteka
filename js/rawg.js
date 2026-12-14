@@ -1,0 +1,84 @@
+// Поиск игр, обложек и данных в базе RAWG (rawg.io). Нужен бесплатный ключ.
+
+const BASE = 'https://api.rawg.io/api';
+
+export class RawgError extends Error {
+  constructor(kind, status) {
+    super(kind);
+    this.kind = kind; // 'key' | 'http' | 'network'
+    this.status = status;
+  }
+}
+
+async function get(path, key, params = {}, signal) {
+  const qs = new URLSearchParams({ key, ...params });
+  let r;
+  try {
+    r = await fetch(`${BASE}${path}?${qs}`, { signal });
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    throw new RawgError('network');
+  }
+  if (r.status === 401 || r.status === 403) throw new RawgError('key', r.status);
+  if (!r.ok) throw new RawgError('http', r.status);
+  return r.json();
+}
+
+const GENRES_RU = {
+  Action: 'Экшен', Adventure: 'Приключения', RPG: 'RPG', Shooter: 'Шутер', Indie: 'Инди',
+  Platformer: 'Платформер', Puzzle: 'Головоломка', Racing: 'Гонки', Strategy: 'Стратегия',
+  Simulation: 'Симулятор', Arcade: 'Аркада', Fighting: 'Файтинг', Sports: 'Спорт',
+  Family: 'Семейные', 'Board Games': 'Настольные', Educational: 'Обучающие', Card: 'Карточные',
+  Casual: 'Казуальные', 'Massively Multiplayer': 'MMO',
+};
+export const genreRu = (g) => GENRES_RU[g] || g;
+
+function normalize(x) {
+  const image = x.background_image || '';
+  return {
+    rawgId: x.id,
+    rawgSlug: x.slug,
+    title: x.name,
+    year: x.released ? Number(x.released.slice(0, 4)) : null,
+    image,
+    shots: (x.short_screenshots || []).map((s) => s.image).filter((u) => u && u !== image).slice(0, 6),
+    platforms: (x.platforms || []).map((p) => p.platform && p.platform.name).filter(Boolean),
+    genres: (x.genres || []).map((g) => genreRu(g.name)),
+  };
+}
+
+export async function searchGames(key, query, signal) {
+  const j = await get('/games', key, { search: query, page_size: '12' }, signal);
+  return (j.results || []).map(normalize);
+}
+
+export async function checkKey(key) {
+  await get('/platforms', key, { page_size: '1' });
+  return true;
+}
+
+// Номер игры в Steam (если она там есть) — оттуда берём вертикальную обложку
+export async function steamAppId(key, rawgId) {
+  try {
+    const j = await get(`/games/${rawgId}/stores`, key);
+    for (const s of j.results || []) {
+      const m = /store\.steampowered\.com\/app\/(\d+)/.exec(s.url || '');
+      if (m) return m[1];
+    }
+  } catch { /* не страшно */ }
+  return null;
+}
+
+export const steamPosters = (appId) => [
+  `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`,
+  `https://cdn.cloudflare.steamstatic.com/steam/apps/${appId}/library_600x900.jpg`,
+];
+
+// Просим у RAWG уменьшенную копию картинки, чтобы список грузился быстро
+export function sized(url, w = 420) {
+  if (!url || !url.includes('media.rawg.io/media/')) return url;
+  if (url.includes('/media/resize/') || url.includes('/media/crop/')) return url;
+  return url.replace('media.rawg.io/media/', `media.rawg.io/media/resize/${w}/-/`);
+}
+
+export const rawgPage = (slug) => `https://rawg.io/games/${encodeURIComponent(slug)}`;
