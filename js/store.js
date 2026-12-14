@@ -6,6 +6,7 @@ const DB_VERSION = 1;
 export const STATUSES = {
   playing:   { label: 'Играю',   group: 'library',  color: 'var(--st-playing)' },
   completed: { label: 'Прошёл',  group: 'library',  color: 'var(--st-completed)' },
+  played:    { label: 'Играл',   group: 'library',  color: 'var(--st-played)' },
   shelved:   { label: 'Отложил', group: 'library',  color: 'var(--st-shelved)' },
   dropped:   { label: 'Бросил',  group: 'library',  color: 'var(--st-dropped)' },
   backlog:   { label: 'Бэклог',  group: 'backlog',  color: 'var(--st-backlog)' },

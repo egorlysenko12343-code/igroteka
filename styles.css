@@ -19,6 +19,7 @@
   --danger: #eb6263;
   --st-playing: #338ced;
   --st-completed: #0aac23;
+  --st-played: #8c96a8;
   --st-shelved: #d28e05;
   --st-dropped: #eb6263;
   --st-backlog: #9887ef;
@@ -54,6 +55,7 @@
   --danger: #d93a3b;
   --st-playing: #257de0;
   --st-completed: #008a17;
+  --st-played: #7a8396;
   --st-shelved: #f2a600;
   --st-dropped: #ec4647;
   --st-backlog: #6a4ce2;
@@ -382,6 +384,44 @@ dialog[open] { animation: pop .18s ease-out; }
 }
 #tooltip.show { opacity: 1; transform: none; }
 
+/* ---------- Импорт из Steam ---------- */
+
+.steam-intro { color: var(--text-2); max-width: 680px; margin: -4px 0 16px; }
+.steam-user { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-weight: 600; }
+.steam-user img { width: 32px; height: 32px; border-radius: 8px; }
+.steam-profile { max-width: 720px; margin-bottom: 12px; }
+.steam-form { display: flex; gap: 8px; }
+.steam-form .input { flex: 1; }
+#steam-status:not(:empty) { margin-bottom: 12px; }
+#steam-status .notice { margin-bottom: 0; }
+.steam-summary { margin: 4px 0 6px; }
+#steam-enrich:not(:empty) { margin-bottom: 14px; }
+#steam-enrich .results-msg { padding: 4px 0; }
+.group-note { margin: -8px 0 14px; max-width: 760px; }
+.bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.srows { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.srow { display: grid; grid-template-columns: 120px minmax(0, 1fr) 170px; align-items: center; gap: 14px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.srow:first-child { border-top: 0; }
+.srow-img { width: 120px; aspect-ratio: 184 / 69; border-radius: 6px; overflow: hidden; background: var(--surface-2); display: block; }
+.srow-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.srow-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.srow-title { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow-meta { color: var(--text-2); font-size: 13px; }
+.srow-hint { display: flex; align-items: center; gap: 6px; color: var(--st-completed); font-size: 13px; font-weight: 500; }
+.srow-hint .ic { width: 14px; height: 14px; }
+.srow-select { width: 100%; padding-left: 26px; background-color: var(--bg-2);
+  background-image: radial-gradient(circle, var(--dot) 4px, transparent 4.5px), linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: 6px center, calc(100% - 17px) 18px, calc(100% - 12px) 18px; background-size: 16px 16px, 5px 5px, 5px 5px; }
+.srow-select.chosen { border-color: var(--text-3); color: var(--text); font-weight: 600; }
+.srow-select.hide { color: var(--text-3); }
+.steam-foot {
+  position: sticky; bottom: 12px; z-index: 5; margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 12px 12px 18px; border-radius: var(--radius); background: var(--surface-3); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.steam-foot-text { font-weight: 600; }
+.steam-info { display: flex; flex-direction: column; gap: 3px; align-items: center; text-align: center; }
+.btn-row.center { justify-content: center; }
+
 /* ---------- Настройки ---------- */
 
 .settings { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
@@ -478,6 +518,16 @@ dialog[open] { animation: pop .18s ease-out; }
   .col-label { font-size: 10.5px; }
 
   #toast { bottom: calc(var(--bottombar-h) + 16px + env(safe-area-inset-bottom)); }
+
+  .steam-form { flex-direction: column; }
+  .srow { grid-template-columns: 92px minmax(0, 1fr); gap: 8px 12px; padding: 10px 12px; }
+  .srow-img { width: 92px; }
+  .srow-select { grid-column: 1 / -1; }
+  .bulk { width: 100%; }
+  .bulk > span { width: 100%; }
+  .bulk .select { flex: 1; min-width: 0; }
+  .steam-foot { bottom: calc(var(--bottombar-h) + 10px + env(safe-area-inset-bottom)); }
+  .steam-info { align-items: flex-start; text-align: left; }
 }
 
 @media (min-width: 761px) and (max-width: 1000px) {

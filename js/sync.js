@@ -58,6 +58,12 @@ export const sync = {
 
   get configured() { return !!client; },
 
+  // Вызов серверной функции Supabase (например, steam)
+  async invoke(name, body) {
+    if (!client) return { data: null, error: { message: 'not configured', context: { status: 0 } } };
+    return client.functions.invoke(name, { body });
+  },
+
   async signIn(email, password) {
     if (!client) throw new Error('not configured');
     const { error } = await client.auth.signInWithPassword({ email: email.trim(), password });
