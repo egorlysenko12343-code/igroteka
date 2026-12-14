@@ -398,6 +398,9 @@ dialog[open] { animation: pop .18s ease-out; }
 .notice { padding: 14px 16px; border-radius: var(--radius); margin-bottom: 16px; border: 1px solid var(--border); background: var(--surface); }
 .notice.error { border-color: var(--danger); }
 .about { margin: 8px 0 0; }
+.apk-block { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.apk-block h3 { margin: 0 0 8px; font-size: 15px; }
+.apk-note { margin: 10px 0 0 !important; }
 
 .foot { text-align: center; color: var(--text-3); font-size: 12.5px; padding: 0 20px 28px; }
 .foot a { color: var(--text-2); }

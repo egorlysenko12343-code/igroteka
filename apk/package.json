@@ -1,0 +1,11 @@
+{
+  "name": "igroteka-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Сборка Игротеки для Android. Запускается на GitHub, руками ничего делать не нужно.",
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0"
+  }
+}

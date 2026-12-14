@@ -10,7 +10,11 @@ import {
   ratingText, starsText, download, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
+
+// Запущено ли как приложение для Android (APK), а не в браузере
+const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+let buildInfo = null; // в APK: версия сборки и ссылка на свежий APK
 
 // ---------- Настройки ----------
 
@@ -48,6 +52,21 @@ function applyTheme() {
   document.documentElement.dataset.theme = t;
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', t === 'light' ? '#f4f5f8' : '#101218');
+  // В Android-приложении — цвет значков в строке состояния под тему
+  const bars = isNativeApp && window.Capacitor.Plugins && window.Capacitor.Plugins.SystemBars;
+  if (bars && bars.setStyle) bars.setStyle({ style: t === 'light' ? 'LIGHT' : 'DARK' }).catch(() => {});
+}
+
+// Ссылка на APK: из сборки, из config.js или по адресу сайта на GitHub Pages
+function apkUrl() {
+  if (buildInfo && buildInfo.apkUrl) return buildInfo.apkUrl;
+  if (CONFIG.APK_URL) return CONFIG.APK_URL;
+  const host = location.hostname;
+  const repo = location.pathname.split('/').filter(Boolean)[0];
+  if (host.endsWith('.github.io') && repo) {
+    return `https://github.com/${host.split('.')[0]}/${repo}/releases/latest/download/igroteka.apk`;
+  }
+  return '';
 }
 mqLight.addEventListener('change', applyTheme);
 
@@ -217,6 +236,9 @@ function emptyState(view, total) {
     h('div', { class: 'empty-title' }, texts[0]),
     h('p', {}, texts[1]),
     h('button', { type: 'button', class: 'btn primary', onclick: startAdd }, h('span', { class: 'ic', html: ICONS.plus }), 'Добавить игру'),
+    sync.state === 'signedout' && view === 'library'
+      ? h('p', { class: 'muted small' }, 'Уже ведёте список на другом устройстве? Войдите в синхронизацию в ', h('a', { href: '#/settings' }, 'Настройках'), ' — игры подтянутся сами.')
+      : null,
     !cfg.rawgKey && view === 'library'
       ? h('p', { class: 'muted small' }, 'Чтобы игры находились по названию вместе с обложками, вставьте ключ RAWG в ', h('a', { href: '#/settings' }, 'Настройках'), '.')
       : null);
@@ -806,8 +828,19 @@ function rawgSection() {
 }
 
 function installSection() {
+  const url = apkUrl();
+  if (isNativeApp) {
+    const v = buildInfo && buildInfo.version ? `, версия ${buildInfo.version}` : '';
+    return h('section', { class: 'panel' },
+      h('h2', {}, 'Приложение для Android'),
+      h('p', {}, `Вы в приложении для Android${v}. Новая версия собирается сама через несколько минут после каждого обновления на GitHub.`),
+      url ? h('a', { class: 'btn ghost', href: url, target: '_blank', rel: 'noopener' }, h('span', { class: 'ic', html: ICONS.download }), 'Скачать последнюю версию') : null,
+      url ? h('p', { class: 'muted small apk-note' }, 'Откройте скачанный файл — Android предложит обновить приложение. Игры и вход сохранятся.') : null);
+  }
+
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const android = /android/i.test(navigator.userAgent);
   let content;
   if (standalone) content = h('p', {}, 'Приложение уже установлено на этом устройстве ✓');
   else if (deferredInstall) {
@@ -823,7 +856,14 @@ function installSection() {
   } else {
     content = h('p', {}, 'На компьютере: в Chrome или Edge нажмите значок установки в адресной строке (или меню ⋮ → «Установить приложение»). На Android: меню ⋮ в Chrome → «Добавить на гл. экран» / «Установить».');
   }
-  return h('section', { class: 'panel' }, h('h2', {}, 'Установка'), content);
+
+  const apkBlock = url ? h('div', { class: 'apk-block' },
+    h('h3', {}, 'APK для Android'),
+    h('p', {}, 'Отдельное приложение-файл: ставится на телефон с Android, работает без интернета, игры подтягиваются через синхронизацию.'),
+    h('a', { class: android ? 'btn primary' : 'btn ghost', href: url, target: '_blank', rel: 'noopener' }, h('span', { class: 'ic', html: ICONS.download }), 'Скачать APK'),
+    h('p', { class: 'muted small apk-note' }, 'Откройте скачанный файл на телефоне. Если Android спросит, разрешите установку из этого источника. В приложении один раз войдите в синхронизацию.')) : null;
+
+  return h('section', { class: 'panel' }, h('h2', {}, 'Установка'), content, apkBlock);
 }
 
 function themeSection() {
@@ -938,6 +978,12 @@ function setupTooltip() {
 }
 
 async function init() {
+  if (isNativeApp) {
+    try {
+      const r = await fetch('./build-info.json', { cache: 'no-store' });
+      if (r.ok) buildInfo = await r.json();
+    } catch { /* нет — не страшно */ }
+  }
   applyTheme();
   $$('[data-icon]').forEach((el) => { el.innerHTML = ICONS[el.dataset.icon] || ''; });
   $$('[data-add]').forEach((el) => el.addEventListener('click', startAdd));
@@ -958,8 +1004,13 @@ async function init() {
   }
 
   store.onChange(onDataChange);
-  sync.onChange(() => { updateSyncButton(); if (currentView() === 'settings') refreshSyncSection(); });
-  addEventListener('hashchange', () => { render(); $('#view').focus({ preventScroll: true }); scrollTo(0, 0); });
+  sync.onChange(() => { updateSyncButton(); if (currentView() === 'settings') refreshSyncSection(); else if (listCtx) updateList(); });
+  addEventListener('hashchange', () => {
+    $$('dialog[open]').forEach((d) => d.close());
+    render();
+    $('#view').focus({ preventScroll: true });
+    scrollTo(0, 0);
+  });
   render();
   updateSyncButton();
 
@@ -976,7 +1027,7 @@ async function init() {
   // Просим браузер не удалять данные при нехватке места
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  if (!isNativeApp && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('sw', e));
   }
 }
