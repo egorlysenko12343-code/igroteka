@@ -108,17 +108,18 @@ const GENRES = {
   'Карточные': ['карточные игры', 'strategy'], 'Казуальные': ['казуальные игры', 'cozy'], 'MMO': ['MMO', 'social'],
 };
 
+// [название типа, кто это — одной фразой]
 const TYPES = {
-  story: ['ценитель историй', 'сюжет, выборы и эмоции для вас важнее всего'],
-  challenge: ['любитель вызова', 'вам нравится, когда игра не прощает ошибок и победу надо заработать'],
-  explore: ['исследователь миров', 'вам важны свобода и желание заглянуть за горизонт'],
-  strategy: ['стратег', 'вам нравится думать наперёд и просчитывать ходы'],
-  aesthetic: ['эстет', 'вас цепляют атмосфера, музыка и картинка'],
-  action: ['любитель драйва', 'вы цените темп, драйв и хороший бой'],
-  social: ['командный игрок', 'игры для вас веселее в компании'],
-  horror: ['охотник за жутью', 'вам нравится, когда по-настоящему страшно'],
-  cozy: ['уютный игрок', 'игры для вас — способ расслабиться'],
-  puzzle: ['любитель головоломок', 'вы любите пошевелить мозгами'],
+  story: ['ценитель историй', 'Вы играете ради сюжета: вам важны персонажи, выборы и эмоции.'],
+  challenge: ['любитель вызова', 'Вы любите, когда игра сложная и победу приходится заслужить.'],
+  explore: ['исследователь', 'Вы любите большие миры, где можно гулять и заглядывать в каждый угол.'],
+  strategy: ['стратег', 'Вы любите думать наперёд и просчитывать ходы.'],
+  aesthetic: ['эстет', 'Вы выбираете игры за атмосферу, музыку и красивую картинку.'],
+  action: ['любитель драйва', 'Вы любите быстрый темп и хорошие бои.'],
+  social: ['командный игрок', 'Вам больше нравится играть с друзьями, чем одному.'],
+  horror: ['любитель ужасов', 'Вы любите, когда в игре по-настоящему страшно.'],
+  cozy: ['любитель уютных игр', 'Вы играете, чтобы отдохнуть и расслабиться.'],
+  puzzle: ['любитель головоломок', 'Вы любите игры, где нужно подумать.'],
 };
 
 // Для подборки: по названию черты — какие жанры и теги искать в RAWG
@@ -142,7 +143,6 @@ export const TYPE_NAMES = Object.fromEntries(Object.entries(TYPES).map(([k, v]) 
 const PLAYED = new Set(['completed', 'played', 'dropped', 'shelved']);
 const stars = (r10) => `${String(Math.round(r10 * 5) / 10).replace('.', ',')}★`;
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
-const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
 const pct = (x) => `${Math.round(x * 100)}%`;
 
@@ -176,7 +176,6 @@ function featuresOf(g) {
 
 function hoursOf(g) {
   if (g.rawgPlaytime) return g.rawgPlaytime;
-  if (g.status === 'completed' && g.hours) return g.hours;
   return null;
 }
 
@@ -226,8 +225,6 @@ export function analyze(list) {
     if (sorted[0].rate - sorted[sorted.length - 1].rate >= 0.25) result.length = { best: sorted[0], worst: sorted[sorted.length - 1] };
   }
 
-  const dropHours = list.filter((g) => g.status === 'dropped' && g.hours > 0).map((g) => g.hours);
-  if (dropHours.length >= 2) result.dropAfter = median(dropHours);
 
   const rated = list.filter((g) => g.rating);
   if (rated.length >= 5) {
@@ -258,7 +255,8 @@ export function analyze(list) {
   if (bestEra && bestEra.score >= 0.12 && eras.size > 1) result.era = bestEra.e;
 
   result.wish = wishInfo(list, result);
-  result.summary = summarize(result);
+  result.summaryParts = summarize(result);
+  result.summary = result.summaryParts.join('\n\n');
   return result;
 }
 
@@ -321,66 +319,89 @@ export function evidence(f) {
   return parts.join(' · ');
 }
 
+// Связный текст о человеке — по абзацам: кто вы, что нравится, как играете, что в вишлисте
 function summarize(r) {
-  const out = [];
-  if (r.type) out.push(`Вы — ${TYPES[r.type][0]}: ${TYPES[r.type][1]}.`);
-  else out.push('Вы — разносторонний игрок: явных перекосов нет, интересно понемногу всё.');
+  const paras = [];
+  paras.push(r.type
+    ? `Ваш тип — ${TYPES[r.type][0]}. ${TYPES[r.type][1]}`
+    : 'У вас нет явного любимого жанра: вам интересно понемногу всё.');
 
   const union = (fs) => [...new Set(fs.flatMap((f) => f.games))];
+  const taste = [];
   if (r.likes.length) {
     const top = r.likes.slice(0, 3);
     const rs = union(top).filter((g) => g.rating).map((g) => g.rating);
-    out.push(`Сильнее всего вам заходят ${joinRu(top.map((f) => f.label))}${rs.length ? ` — такие игры вы оцениваете в среднем на ${stars(avg(rs))}` : ''}.`);
+    taste.push(`Что вам нравится больше всего: ${joinRu(top.map((f) => f.label))}.${rs.length ? ` Таким играм вы в среднем ставите ${score(avg(rs))}.` : ''}`);
   }
   if (r.dislikes.length) {
     const bad = r.dislikes.slice(0, 2);
     const gs = union(bad);
-    const n = gs.length;
     const d = gs.filter((g) => g.status === 'dropped').length;
-    out.push(d
-      ? `Хуже приживаются ${joinRu(bad.map((f) => f.label))}: среди таких игр вы бросили ${d} из ${n}.`
-      : `Хуже приживаются ${joinRu(bad.map((f) => f.label))} — их вы оцениваете ниже обычного.`);
+    const n = gs.length;
+    const what = `Что вам не заходит: ${joinRu(bad.map((f) => f.label))}.`;
+    if (d === n) taste.push(`${what} ${n === 1 ? 'Единственную такую игру вы бросили.' : `Все ${n} ${plural(n, ['такую игру', 'такие игры', 'таких игр'])} вы бросили.`}`);
+    else if (d) taste.push(`${what} Из ${n} ${plural(n, ['такой игры', 'таких игр', 'таких игр'])} вы бросили ${d}.`);
+    else taste.push(`${what} Таким играм вы ставите оценки ниже обычного.`);
   }
-  if (r.length) out.push(`${cap(r.length.best.label.split(' (')[0])} игры вы доводите до конца в ${pct(r.length.best.rate)} случаев, а ${r.length.worst.label.split(' (')[0]} — в ${pct(r.length.worst.rate)}.`);
-  else if (r.dropAfter) out.push(`Если игра не цепляет, вы бросаете её примерно через ${hoursText(r.dropAfter)}.`);
+  paras.push(...taste);
+
+  if (r.length) {
+    const best = r.length.best;
+    const worst = r.length.worst;
+    const b = best.label.split(' (')[0];
+    const w = worst.label.split(' (')[0];
+    paras.push(worst.rate === 0
+      ? `${cap(b)} игры вы проходите до конца ${rateText(best.rate)}, а ${w} пока не прошли ни одной.`
+      : `${cap(b)} игры вы проходите до конца ${rateText(best.rate)}, а ${w} — ${rateText(worst.rate)}.`);
+  }
+
   const w = r.wish;
   if (w && w.count) {
+    const parts = [];
     const g2 = w.genres.filter(([, n]) => n >= 2).slice(0, 2).map(([gn]) => gn.toLowerCase());
-    const fitsWish = w.fits.filter((x) => x.g.status === 'wishlist').slice(0, 2).map((x) => `«${x.g.title}»`);
-    let t = `В вишлисте ${games(w.count)}${g2.length ? ` — больше всего там ${joinRu(g2)}` : ''}`;
-    t += fitsWish.length ? `; под ваш вкус лучше всего подходят ${joinRu(fitsWish)}.` : '.';
-    out.push(t);
-    if (w.hottest.length) out.push(`Сильнее всего ждёте ${joinRu(w.hottest.map((g) => `«${g.title}»`))} — ${w.hottest.length === 1 ? 'её' : 'их'} хотите пройти сразу после покупки.`);
+    parts.push(`В вишлисте ${games(w.count)}${g2.length ? `, в основном ${joinRu(g2)}` : ''}.`);
+    const hot = w.hottest;
+    if (hot.length) {
+      parts.push(`Больше всего вы хотите ${joinRu(hot.map((g) => `«${g.title}»`))}: ${hot.length === 1 ? 'её' : 'их'} пройдёте сразу, как купите.`);
+    }
+    const hotIds = new Set(hot.map((g) => g.id));
+    const fits = w.fits.filter((x) => x.g.status === 'wishlist' && !hotIds.has(x.g.id)).slice(0, 2).map((x) => `«${x.g.title}»`);
+    if (fits.length) parts.push(`Под ваш вкус лучше всего ${fits.length === 1 ? 'подходит' : 'подходят'} ${joinRu(fits)}.`);
+    paras.push(parts.join(' '));
   }
-  return out.join(' ');
+  return paras;
 }
 
-const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-function hoursText(x) {
-  const v = Math.round(x);
-  return v < 1 ? 'час' : `${v} ${plural(v, ['час', 'часа', 'часов'])}`;
+// «в 56% случаев», «почти всегда», «ни разу»
+function rateText(x) {
+  if (x === 0) return 'ни разу';
+  if (x >= 0.95) return 'почти всегда';
+  if (x >= 0.45 && x <= 0.55) return 'примерно в половине случаев';
+  return `в ${pct(x)} случаев`;
 }
+const score = (r10) => `${String(Math.round(r10 * 5) / 10).replace('.', ',')} из 5`;
+
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function habits(r) {
   const items = [];
   if (r.completion != null) {
-    const t = r.completion >= 0.8 ? 'почти всегда доводите начатое до конца' : r.completion <= 0.5 ? 'легко бросаете то, что не цепляет' : 'доводите до конца большую часть начатого';
-    items.push(['Прохождение', `Вы ${t}: пройдено ${pct(r.completion)} из начатых и завершённых.`]);
+    const t = r.completion >= 0.8 ? 'Почти всегда проходите начатое до конца' : r.completion <= 0.5 ? 'Легко бросаете то, что не зацепило' : 'Чаще проходите начатое, чем бросаете';
+    items.push(['Прохождение', `${t}: пройдено ${pct(r.completion)} игр.`]);
   }
-  if (r.length) items.push(['Длина игр', `${cap(r.length.best.label)} — проходите в ${pct(r.length.best.rate)} случаев; ${r.length.worst.label} — в ${pct(r.length.worst.rate)}.`]);
-  if (r.dropAfter) items.push(['Когда бросаете', `Обычно через ${hoursText(r.dropAfter)} — игре важно зацепить быстро.`]);
+  if (r.length) items.push(['Длина игр', `${cap(r.length.best.label)} проходите до конца ${rateText(r.length.best.rate)}, ${r.length.worst.label} — ${rateText(r.length.worst.rate)}.`]);
   if (r.critic) {
-    const t = { generous: 'щедро — высокие оценки у вас не редкость', strict: 'строго — высокую оценку надо заслужить', balanced: 'взвешенно, используете всю шкалу' }[r.critic.style];
-    items.push(['Оценки', `Средняя — ${String(Math.round(r.critic.avg * 10) / 10).replace('.', ',')}★. Оцениваете ${t}.`]);
+    const t = { generous: 'Оцениваете щедро: высокие оценки у вас не редкость', strict: 'Оцениваете строго: высокую оценку надо заслужить', balanced: 'Оцениваете ровно и пользуетесь всей шкалой' }[r.critic.style];
+    items.push(['Оценки', `${t}. Средняя оценка — ${String(Math.round(r.critic.avg * 10) / 10).replace('.', ',')} из 5.`]);
   }
   if (r.studios && r.studios.length) {
     items.push(['Любимые студии', r.studios.map((s) => `${s.name} (${games(s.n)}${s.ratings.length ? `, ${stars(avg(s.ratings))}` : ''})`).join(', ') + '.']);
   }
-  if (r.era) items.push(['Эпоха', `Игры ${r.era}-х нравятся вам больше остальных.`]);
+  if (r.era) items.push(['Эпоха', `Больше всего вам нравятся игры ${r.era}-х.`]);
   if (r.backlog) {
     const y = r.backlog.years;
     const t = y < 1 ? `меньше чем на год` : `примерно на ${Math.round(y)} ${plural(Math.round(y), ['год', 'года', 'лет'])}`;
-    items.push(['Бэклог', `${games(r.backlog.backlog)} — в вашем темпе (${r.backlog.pace} за последний год) этого хватит ${t}.`]);
+    items.push(['Бэклог', `${games(r.backlog.backlog)}. В вашем темпе (${r.backlog.pace} за последний год) этого хватит ${t}.`]);
   }
   return items;
 }
@@ -406,7 +427,7 @@ export function renderProfile(list, { enrich, onEnrich, onOpen }) {
     return h('section', { class: 'panel profile' }, parts);
   }
 
-  parts.push(h('p', { class: 'profile-summary' }, r.summary));
+  parts.push(h('div', { class: 'profile-summary' }, r.summaryParts.map((t) => h('p', {}, t))));
 
   const col = (title, cls, items, empty) => h('div', { class: `profile-col ${cls}` },
     h('h3', {}, title),
@@ -463,7 +484,6 @@ export function promptText(list) {
       if (g.rating) bits.push(`${ratingText(g.rating)}/5`);
       if (g.favorite) bits.push('в избранном');
       if (g.status === 'wishlist' && g.desire) bits.push(['хочу, но полежит в бэклоге', 'пройду почти сразу после покупки', 'пройду сразу после покупки'][g.desire - 1]);
-      if (g.hours) bits.push(`${g.hours} ч`);
       const kinds = [...new Set([...(g.genres || []), ...(g.tags || []).filter((t) => TAGS[String(t).toLowerCase()])])].slice(0, 8);
       if (kinds.length) bits.push(kinds.join(', '));
       let line = `- ${g.title}${bits.length ? ` (${bits.join('; ')})` : ''}`;

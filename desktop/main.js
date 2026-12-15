@@ -74,7 +74,8 @@ function createWindow(url) {
     title: 'Игротека',
     backgroundColor: '#101218',
     icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false },
+    // Трейлеры в подборке играют сразу со звуком, если звук включён
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   if (st.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());

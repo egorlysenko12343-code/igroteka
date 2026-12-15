@@ -62,24 +62,38 @@ echo "== Собираю APK"
 cd android
 chmod +x gradlew
 # Maven Central иногда отвечает серверам GitHub «слишком много запросов» (429).
-# Тогда ждём и пробуем снова: уже скачанное не теряется, докачивается только остальное.
+# Тогда пробуем зеркало Google, потом снова Maven Central после паузы и так далее.
+# Уже скачанное не теряется — докачивается только остальное.
 GRADLE_FLAGS=(--no-daemon --max-workers=2
   -Dorg.gradle.internal.repository.max.retries=8
   -Dorg.gradle.internal.repository.initial.backoff=2000)
-for attempt in 1 2 3 4 5; do
-  if ./gradlew "${GRADLE_FLAGS[@]}" assembleRelease 2>&1 | tee gradle.log; then
+SOURCES=(central mirror central mirror central mirror)
+PAUSES=(0 0 90 0 180 0)
+for attempt in 1 2 3 4 5 6; do
+  source_name=${SOURCES[$((attempt - 1))]}
+  pause=${PAUSES[$((attempt - 1))]}
+  if [ "$pause" -gt 0 ]; then
+    echo "== Жду $pause с, пока Maven Central разрешит качать"
+    sleep "$pause"
+  fi
+  extra=()
+  if [ "$source_name" = mirror ]; then
+    echo "== Попытка $attempt из 6: библиотеки с зеркала Google"
+    extra=(--init-script ../mirror.gradle)
+  else
+    echo "== Попытка $attempt из 6: библиотеки с Maven Central"
+  fi
+  if ./gradlew "${GRADLE_FLAGS[@]}" "${extra[@]}" assembleRelease 2>&1 | tee gradle.log; then
     break
   fi
-  if ! grep -qE "status code (429|5[0-9][0-9])|Too Many Requests|Could not (GET|HEAD|resolve)|timed out|Connection reset" gradle.log; then
+  if ! grep -qE "status code (403|429|5[0-9][0-9])|Too Many Requests|Could not (GET|HEAD|resolve)|timed out|Connection reset" gradle.log; then
     echo "::error::Сборка APK не удалась — это не похоже на сбой сети, см. текст выше"
     exit 1
   fi
-  if [ "$attempt" = 5 ]; then
-    echo "::error::Maven Central пять раз подряд не отдал файлы. Запустите сборку ещё раз чуть позже (Re-run jobs)"
+  if [ "$attempt" = 6 ]; then
+    echo "::error::Библиотеки так и не скачались ни с Maven Central, ни с зеркала. Запустите сборку ещё раз через час (Re-run jobs)"
     exit 1
   fi
-  pause=$((attempt * 60))
-  echo "::warning::Maven Central просит подождать (попытка $attempt из 5). Пробую снова через $pause с"
-  sleep "$pause"
+  echo "::warning::Не скачались библиотеки (попытка $attempt из 6), пробую дальше"
 done
 ls -l app/build/outputs/apk/release/

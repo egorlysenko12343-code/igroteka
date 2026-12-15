@@ -14,7 +14,7 @@ import {
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -86,9 +86,9 @@ mqLight.addEventListener('change', applyTheme);
 
 const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', feed: 'Для вас', stats: 'Статистика', settings: 'Настройки' };
 const ui = {
-  library: { q: '', status: 'all', sort: 'updated', platform: '', year: '' },
-  backlog: { q: '', sort: 'added', platform: '' },
-  wishlist: { q: '', sort: 'desire', platform: '' },
+  library: { q: '', status: 'all', sort: 'updated', platform: '', genre: '', release: '', year: '' },
+  backlog: { q: '', sort: 'added', platform: '', genre: '', release: '' },
+  wishlist: { q: '', sort: 'desire', platform: '', genre: '', release: '' },
   statsYear: '',
 };
 let listCtx = null;
@@ -169,6 +169,8 @@ function renderList(root, view) {
   const sortSel = h('select', { class: 'select', 'aria-label': 'Сортировка', onchange: (e) => { f.sort = e.target.value; updateList(); } },
     sorts.map(([k, l]) => h('option', { value: k, selected: k === f.sort }, l)));
   const platformSel = h('select', { class: 'select', 'aria-label': 'Платформа', onchange: (e) => { f.platform = e.target.value; updateList(); } });
+  const genreSel = h('select', { class: 'select', 'aria-label': 'Жанр', onchange: (e) => { f.genre = e.target.value; updateList(); } });
+  const releaseSel = h('select', { class: 'select', 'aria-label': 'Год выхода', onchange: (e) => { f.release = e.target.value; updateList(); } });
   const yearSel = view === 'library'
     ? h('select', { class: 'select', 'aria-label': 'Год прохождения', onchange: (e) => { f.year = e.target.value; updateList(); } })
     : null;
@@ -179,10 +181,10 @@ function renderList(root, view) {
     h('div', { class: 'view-head' }, h('h1', {}, VIEWS[view]), countEl),
     h('div', { class: 'toolbar' },
       h('label', { class: 'search' }, h('span', { class: 'search-icon', html: ICONS.search }), search),
-      h('div', { class: 'toolbar-selects' }, sortSel, platformSel, yearSel)),
+      h('div', { class: 'toolbar-selects' }, sortSel, genreSel, releaseSel, platformSel, yearSel)),
     chipsEl,
     gridEl].filter(Boolean));
-  listCtx = { view, chipsEl, gridEl, countEl, platformSel, yearSel };
+  listCtx = { view, chipsEl, gridEl, countEl, platformSel, genreSel, releaseSel, yearSel };
   updateList();
 }
 
@@ -193,9 +195,23 @@ function fillSelect(sel, options, value) {
   return has ? value : '';
 }
 
+function fillReleaseSelect(sel, games, value) {
+  const years = [...new Set(games.map((g) => g.year).filter(Boolean))].sort((a, b) => b - a);
+  const decades = [...new Set(years.map((y) => Math.floor(y / 10) * 10))];
+  const valid = new Set(['', ...decades.map((d) => `d${d}`), ...years.map((y) => `y${y}`)]);
+  const v = valid.has(value) ? value : '';
+  sel.replaceChildren(
+    h('option', { value: '', selected: v === '' }, 'Любой год выхода'),
+    ...decades.map((d) => h('optgroup', { label: `${d}-е` },
+      h('option', { value: `d${d}`, selected: v === `d${d}` }, `Все ${d}-е`),
+      ...years.filter((y) => Math.floor(y / 10) * 10 === d).map((y) => h('option', { value: `y${y}`, selected: v === `y${y}` }, `${y}`)))));
+  sel.hidden = years.length === 0;
+  return v;
+}
+
 function updateList() {
   if (!listCtx) return;
-  const { view, chipsEl, gridEl, countEl, platformSel, yearSel } = listCtx;
+  const { view, chipsEl, gridEl, countEl, platformSel, genreSel, releaseSel, yearSel } = listCtx;
   const f = ui[view];
   const all = store.visible().filter((g) => STATUSES[g.status] && STATUSES[g.status].group === view);
 
@@ -221,6 +237,16 @@ function updateList() {
   const platforms = [...new Set(all.map((g) => g.platform).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
   f.platform = fillSelect(platformSel, [['', 'Все платформы'], ...platforms.map((p) => [p, p])], f.platform);
   platformSel.hidden = platforms.length === 0;
+
+  // Жанр: только те, что есть в этом списке, с количеством игр
+  const genreCount = new Map();
+  for (const g of all) for (const gn of g.genres || []) genreCount.set(gn, (genreCount.get(gn) || 0) + 1);
+  const genres = [...genreCount.keys()].sort((a, b) => a.localeCompare(b, 'ru'));
+  f.genre = fillSelect(genreSel, [['', 'Все жанры'], ...genres.map((gn) => [gn, `${gn} (${genreCount.get(gn)})`])], f.genre);
+  genreSel.hidden = genres.length === 0;
+
+  // Год выхода: по десятилетиям и по годам
+  f.release = fillReleaseSelect(releaseSel, all, f.release);
   if (yearSel) {
     const years = [...new Set(all.map((g) => (g.finishedAt || '').slice(0, 4)).filter(Boolean))].sort().reverse();
     f.year = fillSelect(yearSel, [['', 'Пройдены когда угодно'], ...years.map((y) => [y, `Пройдены в ${y}`])], f.year);
@@ -233,6 +259,11 @@ function updateList() {
   }
   if (f.q) { const q = norm(f.q); list = list.filter((g) => norm(g.title).includes(q)); }
   if (f.platform) list = list.filter((g) => g.platform === f.platform);
+  if (f.genre) list = list.filter((g) => (g.genres || []).includes(f.genre));
+  if (f.release) {
+    const n = Number(f.release.slice(1));
+    list = list.filter((g) => g.year && (f.release[0] === 'd' ? Math.floor(g.year / 10) * 10 === n : g.year === n));
+  }
   if (f.year) list = list.filter((g) => (g.finishedAt || '').startsWith(f.year));
   list.sort(SORTERS[f.sort] || SORTERS.updated);
 
@@ -279,14 +310,10 @@ function coverEl(g, w = 420) {
 
 function card(g, view) {
   const st = STATUSES[g.status];
+  // На карточке — год выхода игры и платформа
   const meta = [];
-  if (view === 'library') {
-    if ((g.status === 'completed' || g.status === 'dropped') && g.finishedAt) meta.push(g.finishedAt.slice(0, 4));
-    if (g.platform) meta.push(g.platform);
-  } else {
-    if (g.platform) meta.push(g.platform);
-    else if (g.year) meta.push(String(g.year));
-  }
+  if (g.year) meta.push(String(g.year));
+  if (g.platform) meta.push(g.platform);
   const quick = view === 'backlog'
     ? { label: 'Начать', icon: ICONS.play, run: () => quickStatus(g, 'playing') }
     : view === 'wishlist'
@@ -528,18 +555,17 @@ function openEditor(game, { isNew = false } = {}) {
         draft.rawgSlug ? h('a', { class: 'muted small ext', href: rawg.rawgPage(draft.rawgSlug), target: '_blank', rel: 'noopener' }, 'Страница на RAWG', h('span', { class: 'ic', html: ICONS.external })) : null),
       h('div', { class: 'editor-fields' },
         field('Название', title),
+        // Год выхода и жанры берутся из базы RAWG, руками их не меняют
+        draft.year || (draft.genres || []).length
+          ? h('div', { class: 'editor-facts' }, [draft.year, (draft.genres || []).join(', ')].filter(Boolean).join(' · '))
+          : null,
         !draft.rawgId && cfg.rawgKey
           ? h('button', { type: 'button', class: 'link-btn', onclick: () => linkRawg(draft, rerender) }, h('span', { class: 'ic', html: ICONS.search }), 'Найти в базе RAWG и подтянуть обложку, год и жанры')
           : null,
         h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Статус'), seg),
         rateBox,
-        h('div', { class: 'row2' },
-          field('Платформа', h('input', { type: 'text', class: 'input', list: datalistId, value: draft.platform || '', placeholder: 'Например, PC', oninput: (e) => { draft.platform = e.target.value.trim(); } }),
-            h('datalist', { id: datalistId }, platformList.map((p) => h('option', { value: p })))),
-          field('Часов в игре', h('input', { type: 'number', class: 'input', min: '0', step: '0.5', inputmode: 'decimal', value: draft.hours ?? '', placeholder: '—', oninput: (e) => { draft.hours = e.target.value === '' ? null : Number(e.target.value); } }))),
-        h('div', { class: 'row2' },
-          field('Год выхода', h('input', { type: 'number', class: 'input', min: '1950', max: '2100', inputmode: 'numeric', value: draft.year ?? '', placeholder: '—', oninput: (e) => { draft.year = e.target.value === '' ? null : Number(e.target.value); } })),
-          field('Жанры', h('input', { type: 'text', class: 'input', value: (draft.genres || []).join(', '), placeholder: 'Через запятую', oninput: (e) => { draft.genres = e.target.value.split(',').map((s) => s.trim()).filter(Boolean); } }))),
+        field('Платформа', h('input', { type: 'text', class: 'input', list: datalistId, value: draft.platform || '', placeholder: 'Например, PC', oninput: (e) => { draft.platform = e.target.value.trim(); } }),
+          h('datalist', { id: datalistId }, platformList.map((p) => h('option', { value: p })))),
         h('label', { class: 'check' },
           h('input', { type: 'checkbox', checked: !!draft.favorite, onchange: (e) => { draft.favorite = e.target.checked; } }),
           h('span', { class: 'check-heart', html: ICONS.heartFill }), 'В избранном'),
@@ -1169,7 +1195,7 @@ function exportCsv() {
     ['Название', (g) => g.title], ['Статус', (g) => STATUSES[g.status]?.label || g.status],
     ['Оценка из 5', (g) => (g.rating ? ratingText(g.rating) : '')], ['Платформа', (g) => g.platform || ''],
     ['Год выхода', (g) => g.year || ''], ['Начал', (g) => g.startedAt || ''], ['Закончил', (g) => g.finishedAt || ''],
-    ['Часов', (g) => (g.hours ?? '')], ['Избранное', (g) => (g.favorite ? 'да' : '')],
+    ['Избранное', (g) => (g.favorite ? 'да' : '')],
     ['Жанры', (g) => (g.genres || []).join(', ')], ['Отзыв', (g) => g.review || ''], ['Заметки', (g) => g.notes || ''],
   ];
   const q = (v) => `"${String(v).replace(/"/g, '""')}"`;

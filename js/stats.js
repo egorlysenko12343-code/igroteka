@@ -34,7 +34,6 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
   const period = year ? lib.filter((g) => finYear(g) === Number(year)) : lib;
   const completed = period.filter((g) => g.status === 'completed');
   const rated = period.filter((g) => g.rating);
-  const hours = period.reduce((s, g) => s + (Number(g.hours) || 0), 0);
   const avg = rated.length ? rated.reduce((s, g) => s + g.rating, 0) / rated.length : 0;
   const count = (st) => list.filter((g) => g.status === st).length;
 
@@ -46,7 +45,7 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
       h('div', { class: 'tile-label' }, year ? `${plural(completed.length, ['игра пройдена', 'игры пройдено', 'игр пройдено'])} в ${year} году` : `${plural(completed.length, ['игра пройдена', 'игры пройдено', 'игр пройдено'])} всего`)),
     year ? tile(started, plural(started, ['игру начал', 'игры начал', 'игр начал'])) : tile(count('playing'), 'играю сейчас'),
     tile(dropped, plural(dropped, ['брошена', 'брошено', 'брошено'])),
-    tile(hours ? Math.round(hours).toLocaleString('ru-RU') : '—', hours ? plural(Math.round(hours), ['час в играх', 'часа в играх', 'часов в играх']) : 'часов не указано'),
+    tile(period.length, year ? plural(period.length, ['игра за год', 'игры за год', 'игр за год']) : plural(period.length, ['игра в библиотеке', 'игры в библиотеке', 'игр в библиотеке']), year ? null : '#/library'),
     tile(avg ? (avg / 2).toFixed(1).replace('.', ',') : '—', avg ? 'средняя оценка из 5' : 'оценок пока нет'),
     tile(count('backlog'), 'в бэклоге', '#/backlog'),
     tile(count('wishlist'), 'в вишлисте', '#/wishlist'));

@@ -30,7 +30,6 @@ export async function buildModel(list, me) {
   const count = (st) => list.filter((g) => g.status === st).length;
   const completed = lib.filter((g) => g.status === 'completed');
   const rated = lib.filter((g) => g.rating);
-  const hours = lib.reduce((s, g) => s + (Number(g.hours) || 0), 0);
   const avg = rated.length ? rated.reduce((s, g) => s + g.rating, 0) / rated.length : 0;
 
   const model = {
@@ -42,7 +41,7 @@ export async function buildModel(list, me) {
       ['Пройдено', String(completed.length)],
       ['Играю сейчас', String(count('playing'))],
       ['Брошено', String(count('dropped'))],
-      ['Часов в играх', hours ? Math.round(hours).toLocaleString('ru-RU') : '—'],
+      ['В библиотеке', String(lib.length)],
       ['Средняя оценка', avg ? `${(avg / 2).toFixed(1).replace('.', ',')}/5` : '—'],
       ['В бэклоге', String(count('backlog'))],
       ['В вишлисте', String(count('wishlist'))],
@@ -56,8 +55,8 @@ export async function buildModel(list, me) {
 
   if (r.enough) {
     model.profile = {
-      type: r.type ? TYPE_NAMES[r.type] : null,
-      summary: plainStars(r.summary),
+      type: null, // тип уже назван в первом абзаце
+      summary: r.summaryParts.map(plainStars),
       likes: r.likes.map((f) => [f.label, plainStars(evidence(f))]),
       dislikes: r.dislikes.map((f) => [f.label, plainStars(evidence(f))]),
       habits: habits(r).map(([k, v]) => [k, plainStars(v)]),
@@ -128,7 +127,6 @@ export async function buildModel(list, me) {
         g.year ? String(g.year) : '',
         g.platform || '',
         g.rating ? r5(g.rating) : '',
-        g.hours ? String(g.hours) : '',
         g.finishedAt ? fmtDate(g.finishedAt, { day: 'numeric', month: 'short', year: 'numeric' }) : '',
       ]),
     });
@@ -298,7 +296,7 @@ export async function makePdf(model) {
   if (model.profile) {
     const p = model.profile;
     if (p.type) content.push({ text: p.type, style: 'type' });
-    content.push({ text: p.summary, style: 'lead' });
+    content.push(...p.summary.map((t) => ({ text: t, style: 'lead', margin: [0, 0, 0, 6] })));
     const list = (title, items, color) => ({ stack: [
       { text: title, style: 'h3', color },
       items.length
@@ -356,8 +354,8 @@ export async function makePdf(model) {
       content.push({
         table: {
           headerRows: 1,
-          widths: ['*', 32, 90, 34, 34, 72],
-          body: [['Игра', 'Год', 'Платформа', 'Оценка', 'Часы', 'Дата'].map((t) => ({ text: t, style: 'th' })), ...gr.rows.map((row) => row.map((t, i) => ({ text: t, style: i ? 'td2' : 'td' })))],
+          widths: ['*', 34, 100, 40, 76],
+          body: [['Игра', 'Год', 'Платформа', 'Оценка', 'Дата'].map((t) => ({ text: t, style: 'th' })), ...gr.rows.map((row) => row.map((t, i) => ({ text: t, style: i ? 'td2' : 'td' })))],
         },
         layout: 'lightHorizontalLines',
         margin: [0, 0, 0, 12],
@@ -441,7 +439,7 @@ export async function makeDocx(model) {
   if (model.profile) {
     const p = model.profile;
     if (p.type) ch.push(P(p.type, { bold: true, color: ACCENT }));
-    ch.push(P(p.summary, { size: 24, after: 200 }));
+    for (const t of p.summary) ch.push(P(t, { size: 24, after: 140 }));
     const pairList = (head, items) => {
       ch.push(H(head, D.HeadingLevel.HEADING_2));
       if (!items.length) { ch.push(P('Пока не видно.', { color: INK2 })); return; }
@@ -496,10 +494,10 @@ export async function makeDocx(model) {
 
   if (model.groups.length) {
     ch.push(new D.Paragraph({ pageBreakBefore: true, heading: D.HeadingLevel.HEADING_1, spacing: { after: 120 }, children: [new D.TextRun({ text: 'Все игры' })] }));
-    const widths = [3800, 700, 1900, 900, 700, 1400];
+    const widths = [4300, 700, 2100, 900, 1400];
     for (const gr of model.groups) {
       ch.push(H(gr.title, D.HeadingLevel.HEADING_2));
-      const headerRow = { header: true, cells: ['Игра', 'Год', 'Платформа', 'Оценка', 'Часы', 'Дата'].map((x, i) => cell(x, { bold: true, color: INK2, size: 18, width: widths[i] })) };
+      const headerRow = { header: true, cells: ['Игра', 'Год', 'Платформа', 'Оценка', 'Дата'].map((x, i) => cell(x, { bold: true, color: INK2, size: 18, width: widths[i] })) };
       ch.push(table([headerRow, ...gr.rows.map((row) => row.map((x, i) => cell(x, { size: i ? 18 : 20, color: i ? INK2 : INK, width: widths[i] })))], { widths }));
     }
   }
