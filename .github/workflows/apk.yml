@@ -1,8 +1,9 @@
-# Автосборка Игротеки для Android.
+# Автосборка Игротеки: APK для Android и установщик для Windows.
 # Этот файл должен лежать в репозитории по пути .github/workflows/apk.yml
-# После каждого изменения на GitHub собирается новый APK и выкладывается в Releases.
+# После каждого изменения на GitHub собираются новые APK и exe и выкладываются в Releases.
+# А раз в три дня он «будит» базу, чтобы бесплатный проект Supabase не засыпал.
 
-name: Сборка APK
+name: Сборка приложений
 
 on:
   push:
@@ -11,16 +12,19 @@ on:
       - '**/*.md'
       - 'supabase.sql'
   workflow_dispatch:
+  schedule:
+    - cron: '17 6 */3 * *'
 
 permissions:
   contents: write
 
 concurrency:
-  group: apk
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'ping' || 'build' }}
   cancel-in-progress: true
 
 jobs:
   apk:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -49,11 +53,83 @@ jobs:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
         run: bash apk/sign.sh
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: igroteka.apk
+          retention-days: 3
+
+  windows:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Собрать установщик для Windows
+        shell: bash
+        working-directory: desktop
+        env:
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          printf '{"url":"https://%s.github.io/%s/"}\n' "${OWNER,,}" "$REPO" > site.json
+          cat site.json
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version="$VERSION_NAME"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: desktop/dist/igroteka-setup.exe
+          retention-days: 3
+
+  release:
+    needs: [apk, windows]
+    # APK выкладывается, даже если сборка для Windows не удалась
+    if: always() && needs.apk.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+
       - name: Выложить в Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0.${{ github.run_number }}" igroteka.apk \
+          ls -l out
+          files=(out/igroteka.apk)
+          if [ -f out/igroteka-setup.exe ]; then files+=(out/igroteka-setup.exe); else echo "::warning::Установщик для Windows не собрался — в этом выпуске только APK"; fi
+          gh release create "v1.0.${{ github.run_number }}" "${files[@]}" \
+            --repo "${{ github.repository }}" \
             --title "Игротека 1.0.${{ github.run_number }}" \
-            --notes "Приложение для Android. Скачайте igroteka.apk ниже и откройте его на телефоне." \
+            --notes "igroteka.apk — для телефона на Android, igroteka-setup.exe — для компьютера с Windows." \
             --latest
+
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: config.js
+          sparse-checkout-cone-mode: false
+
+      - name: Разбудить базу
+        run: |
+          URL=$(grep -oE 'SUPABASE_URL:[[:space:]]*"[^"]*"' config.js | sed -E 's/.*"([^"]*)"/\1/')
+          KEY=$(grep -oE 'SUPABASE_KEY:[[:space:]]*"[^"]*"' config.js | sed -E 's/.*"([^"]*)"/\1/')
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "В config.js нет адреса базы — будить нечего"
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/rest/v1/games?select=id&limit=1" -H "apikey: $KEY")
+          echo "База ответила: $code"
