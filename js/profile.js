@@ -121,6 +121,23 @@ const TYPES = {
   puzzle: ['любитель головоломок', 'вы любите пошевелить мозгами'],
 };
 
+// Для подборки: по названию черты — какие жанры и теги искать в RAWG
+const GENRE_SLUGS = {
+  'Экшен': 'action', 'Приключения': 'adventure', 'RPG': 'role-playing-games-rpg', 'Шутер': 'shooter', 'Инди': 'indie',
+  'Платформер': 'platformer', 'Головоломка': 'puzzle', 'Гонки': 'racing', 'Стратегия': 'strategy', 'Симулятор': 'simulation',
+  'Аркада': 'arcade', 'Файтинг': 'fighting', 'Спорт': 'sports', 'Семейные': 'family', 'Настольные': 'board-games',
+  'Обучающие': 'educational', 'Карточные': 'card', 'Казуальные': 'casual', 'MMO': 'massively-multiplayer',
+};
+export function slugsFor(label) {
+  const out = [];
+  for (const [en, [l]] of Object.entries(TAGS)) if (l === label) out.push({ kind: 'tags', slug: en.replace(/\s+/g, '-') });
+  for (const [ru, [l]] of Object.entries(GENRES)) if (l === label && GENRE_SLUGS[ru]) out.push({ kind: 'genres', slug: GENRE_SLUGS[ru] });
+  if (!out.length && GENRE_SLUGS[label]) out.push({ kind: 'genres', slug: GENRE_SLUGS[label] });
+  return out;
+}
+export const genreSlug = (ru) => GENRE_SLUGS[ru] || null;
+export const labelsOf = (g) => [...featuresOf(g).keys()];
+
 export const TYPE_NAMES = Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v[0].charAt(0).toUpperCase() + v[0].slice(1)]));
 const PLAYED = new Set(['completed', 'played', 'dropped', 'shelved']);
 const stars = (r10) => `${String(Math.round(r10 * 5) / 10).replace('.', ',')}★`;
@@ -245,6 +262,33 @@ export function analyze(list) {
   return result;
 }
 
+// Насколько игра подходит под вкус: сумма оценок её жанров и тегов
+export function fitOf(g, scores, bias = null) {
+  const f = featuresOf(g);
+  let score = 0;
+  const pros = [];
+  const cons = [];
+  for (const label of f.keys()) {
+    const sc = (scores ? scores.get(label) || 0 : 0) + (bias && bias[label] ? bias[label] : 0);
+    if (!sc) continue;
+    score += sc;
+    if (sc >= 0.08) pros.push([label, sc]);
+    if (sc <= -0.08) cons.push([label, sc]);
+  }
+  pros.sort((a, b) => b[1] - a[1]);
+  cons.sort((a, b) => a[1] - b[1]);
+  return { score, pros: pros.map((x) => x[0]), cons: cons.map((x) => x[0]) };
+}
+
+// Самые желанные из вишлиста: по оценке желания, при равенстве — что лучше подходит под вкус
+export function mostWanted(list, r = null, n = 5) {
+  const scores = r && r.scores;
+  return list.filter((g) => g.status === 'wishlist' && g.desire)
+    .map((g) => ({ g, ...fitOf(g, scores) }))
+    .sort((a, b) => b.g.desire - a.g.desire || b.score - a.score || (b.g.createdAt || 0) - (a.g.createdAt || 0))
+    .slice(0, n);
+}
+
 // Вишлист и бэклог: что там лежит и что из этого, судя по вкусам, зайдёт
 export function wishInfo(list, r = null) {
   const wish = list.filter((g) => g.status === 'wishlist');
@@ -257,26 +301,12 @@ export function wishInfo(list, r = null) {
     backlog: backlog.length,
     genres: [...genres.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru')),
     upcoming: wish.filter((g) => g.year && g.year > thisYear).length,
+    hottest: wish.filter((g) => g.desire === 3).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 2),
     fits: [],
     warns: [],
   };
   if (r && r.scores && r.scores.size) {
-    const rated = [...wish, ...backlog].map((g) => {
-      const f = featuresOf(g);
-      let score = 0;
-      const pros = [];
-      const cons = [];
-      for (const label of f.keys()) {
-        const sc = r.scores.get(label);
-        if (sc == null) continue;
-        score += sc;
-        if (sc >= 0.08) pros.push([label, sc]);
-        if (sc <= -0.08) cons.push([label, sc]);
-      }
-      pros.sort((a, b) => b[1] - a[1]);
-      cons.sort((a, b) => a[1] - b[1]);
-      return { g, score, pros: pros.map((x) => x[0]), cons: cons.map((x) => x[0]) };
-    });
+    const rated = [...wish, ...backlog].map((g) => ({ g, ...fitOf(g, r.scores) }));
     info.fits = rated.filter((x) => x.score >= 0.1 && x.pros.length).sort((a, b) => b.score - a.score).slice(0, 5);
     info.warns = rated.filter((x) => x.score <= -0.1 && x.cons.length).sort((a, b) => a.score - b.score).slice(0, 3);
   }
@@ -320,6 +350,7 @@ function summarize(r) {
     let t = `В вишлисте ${games(w.count)}${g2.length ? ` — больше всего там ${joinRu(g2)}` : ''}`;
     t += fitsWish.length ? `; под ваш вкус лучше всего подходят ${joinRu(fitsWish)}.` : '.';
     out.push(t);
+    if (w.hottest.length) out.push(`Сильнее всего ждёте ${joinRu(w.hottest.map((g) => `«${g.title}»`))} — ${w.hottest.length === 1 ? 'её' : 'их'} хотите пройти сразу после покупки.`);
   }
   return out.join(' ');
 }
@@ -431,6 +462,7 @@ export function promptText(list) {
       if (g.year) bits.push(String(g.year));
       if (g.rating) bits.push(`${ratingText(g.rating)}/5`);
       if (g.favorite) bits.push('в избранном');
+      if (g.status === 'wishlist' && g.desire) bits.push(['хочу, но полежит в бэклоге', 'пройду почти сразу после покупки', 'пройду сразу после покупки'][g.desire - 1]);
       if (g.hours) bits.push(`${g.hours} ч`);
       const kinds = [...new Set([...(g.genres || []), ...(g.tags || []).filter((t) => TAGS[String(t).toLowerCase()])])].slice(0, 8);
       if (kinds.length) bits.push(kinds.join(', '));

@@ -3,7 +3,8 @@
 
 import { plural, ratingText, loadScript, todayISO, fmtDate } from './util.js';
 import { STATUSES } from './store.js';
-import { analyze, wishInfo, evidence, habits, TYPE_NAMES } from './profile.js';
+import { analyze, wishInfo, evidence, habits, mostWanted, TYPE_NAMES } from './profile.js';
+import { faceSvg, DESIRE } from './desire.js';
 import { presetSvg } from './avatars.js';
 
 const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
@@ -78,6 +79,19 @@ export async function buildModel(list, me) {
     };
   }
 
+  // Самые желанные игры из вишлиста (первые пять)
+  const wanted = mostWanted(list, r, 5);
+  if (wanted.length) {
+    const faces = {};
+    for (const x of wanted) if (!faces[x.g.desire]) faces[x.g.desire] = await svgPng(faceSvg(x.g.desire, 96), 96);
+    model.wanted = wanted.map((x) => ({
+      title: x.g.title,
+      face: faces[x.g.desire],
+      label: DESIRE[x.g.desire].label,
+      why: x.pros.length ? `под ваш вкус: ${x.pros.slice(0, 3).join(', ')}` : '',
+    }));
+  }
+
   // Графики
   const byYear = new Map();
   for (const g of completed) if (finYear(g)) byYear.set(finYear(g), (byYear.get(finYear(g)) || 0) + 1);
@@ -100,7 +114,7 @@ export async function buildModel(list, me) {
   }
   if (w.genres.length && w.genres[0][1] >= 2) model.charts.push({ title: 'Что лежит в вишлисте', ...barChart(top(w.genres, 6)) });
 
-  model.best = [...rated].sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || '')).slice(0, 10)
+  model.best = rated.filter((g) => g.status === 'completed').sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || '')).slice(0, 10)
     .map((g) => [g.title, r5(g.rating), g.year ? String(g.year) : '']);
 
   const byTitle = (a, b) => a.title.localeCompare(b.title, 'ru');
@@ -212,6 +226,24 @@ export function barChart(entries) {
   return { png: c.toDataURL('image/png'), w: W, h: H };
 }
 
+// Картинка SVG → PNG
+async function svgPng(svg, size) {
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    });
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    c.getContext('2d').drawImage(img, 0, 0, size, size);
+    return c.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
 // Аватарка → круглая картинка PNG (или null, если картинку не взять)
 async function avatarPng(avatar) {
   if (!avatar) return null;
@@ -280,6 +312,21 @@ export async function makePdf(model) {
     }
   } else {
     content.push({ text: model.profileNote, style: 'muted', margin: [0, 0, 0, 8] });
+  }
+
+  if (model.wanted) {
+    content.push({ text: 'Самые желанные игры', style: 'h2' });
+    content.push({
+      table: {
+        widths: [26, '*'],
+        body: model.wanted.map((x, i) => [
+          x.face ? { image: x.face, width: 22, height: 22, margin: [0, 2, 0, 0] } : { text: `${i + 1}.` },
+          { stack: [{ text: x.title, bold: true }, { text: [x.label, x.why ? `  ·  ${x.why}` : ''].join(''), style: 'small' }] },
+        ]),
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 10],
+    });
   }
 
   if (model.wish) {
@@ -408,6 +455,17 @@ export async function makeDocx(model) {
     }
   } else {
     ch.push(P(model.profileNote, { color: INK2 }));
+  }
+
+  if (model.wanted) {
+    ch.push(H('Самые желанные игры', D.HeadingLevel.HEADING_1));
+    ch.push(table(model.wanted.map((x, i) => [
+      cell(x.face ? [new D.Paragraph({ children: [img(x.face, 26, 26)] })] : `${i + 1}.`, { width: 700 }),
+      cell([
+        new D.Paragraph({ children: [new D.TextRun({ text: x.title, bold: true })] }),
+        new D.Paragraph({ children: [new D.TextRun({ text: [x.label, x.why ? ` · ${x.why}` : ''].join(''), size: 18, color: hx(INK2) })] }),
+      ]),
+    ]), { widths: [700, 8500] }));
   }
 
   if (model.wish) {

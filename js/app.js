@@ -7,12 +7,14 @@ import { sync } from './sync.js';
 import { renderStats } from './stats.js';
 import { renderProfile } from './profile.js';
 import { PRESETS, presetSvg, avatarEl, fileToAvatar } from './avatars.js';
+import { desireInput, desireMini, DESIRE } from './desire.js';
+import { renderFeed, leaveFeed, feedDataChanged } from './feed.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -82,11 +84,11 @@ mqLight.addEventListener('change', applyTheme);
 
 // ---------- Состояние экранов ----------
 
-const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', stats: 'Статистика', settings: 'Настройки' };
+const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', feed: 'Для вас', stats: 'Статистика', settings: 'Настройки' };
 const ui = {
   library: { q: '', status: 'all', sort: 'updated', platform: '', year: '' },
   backlog: { q: '', sort: 'added', platform: '' },
-  wishlist: { q: '', sort: 'added', platform: '' },
+  wishlist: { q: '', sort: 'desire', platform: '' },
   statsYear: '',
 };
 let listCtx = null;
@@ -99,6 +101,7 @@ const currentView = () => {
 
 const byTitle = (a, b) => a.title.localeCompare(b.title, 'ru');
 const SORTS = [
+  ['desire', 'Сначала самые желанные'],
   ['updated', 'Недавно изменённые'],
   ['added', 'Недавно добавленные'],
   ['finished', 'По дате прохождения'],
@@ -107,6 +110,7 @@ const SORTS = [
   ['year', 'По году выхода'],
 ];
 const SORTERS = {
+  desire: (a, b) => (b.desire || 0) - (a.desire || 0) || (b.createdAt || 0) - (a.createdAt || 0),
   updated: (a, b) => b.updatedAt - a.updatedAt,
   added: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
   finished: (a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || '') || byTitle(a, b),
@@ -134,15 +138,19 @@ function render() {
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   document.title = `${VIEWS[v]} · Игротека`;
+  if (document.body.dataset.view === 'feed' && v !== 'feed') leaveFeed();
+  document.body.dataset.view = v;
   const root = $('#view');
-  if (v === 'stats') { listCtx = null; renderStatsView(root); }
+  if (v === 'feed') { listCtx = null; renderFeedView(root); }
+  else if (v === 'stats') { listCtx = null; renderStatsView(root); }
   else if (v === 'settings') { listCtx = null; renderSettings(root); }
   else renderList(root, v);
 }
 
 function onDataChange() {
   const v = currentView();
-  if (v === 'stats') renderStatsView($('#view'));
+  if (v === 'feed') feedDataChanged();
+  else if (v === 'stats') renderStatsView($('#view'));
   else if (v === 'settings') refreshDataSection();
   else if (listCtx && listCtx.view === v) updateList();
   else render();
@@ -157,7 +165,7 @@ function renderList(root, view) {
     'aria-label': 'Поиск по названию', autocomplete: 'off',
     oninput: (e) => { f.q = e.target.value; updateList(); },
   });
-  const sorts = view === 'library' ? SORTS : SORTS.filter(([k]) => k !== 'finished');
+  const sorts = SORTS.filter(([k]) => (view === 'library' || k !== 'finished') && (view === 'wishlist' ? k !== 'rating' : k !== 'desire'));
   const sortSel = h('select', { class: 'select', 'aria-label': 'Сортировка', onchange: (e) => { f.sort = e.target.value; updateList(); } },
     sorts.map(([k, l]) => h('option', { value: k, selected: k === f.sort }, l)));
   const platformSel = h('select', { class: 'select', 'aria-label': 'Платформа', onchange: (e) => { f.platform = e.target.value; updateList(); } });
@@ -285,14 +293,14 @@ function card(g, view) {
       ? { label: 'Купил → в бэклог', icon: ICONS.check, run: () => quickStatus(g, 'backlog') }
       : null;
   return h('article', { class: 'card' },
-    h('button', { type: 'button', class: 'card-hit', onclick: () => openEditor(g), 'aria-label': `${g.title}: ${st.label}${g.rating ? `, оценка ${ratingText(g.rating)}` : ''}` },
+    h('button', { type: 'button', class: 'card-hit', onclick: () => openEditor(g), 'aria-label': `${g.title}: ${st.label}${view === 'wishlist' ? (g.desire ? `, ${DESIRE[g.desire].label}` : '') : g.rating ? `, оценка ${ratingText(g.rating)}` : ''}` },
       h('div', { class: 'cover' },
         coverEl(g),
         view === 'library' ? h('span', { class: 'badge' }, h('i', { class: 'dot', style: { background: st.color } }), st.label) : null,
         g.favorite ? h('span', { class: 'fav', html: ICONS.heartFill }) : null),
       h('div', { class: 'card-title' }, g.title),
       h('div', { class: 'card-meta' },
-        g.rating ? h('span', { class: 'stars-mini' }, starsText(g.rating)) : null,
+        view === 'wishlist' ? desireMini(g.desire) : g.rating ? h('span', { class: 'stars-mini' }, starsText(g.rating)) : null,
         meta.length ? h('span', { class: 'card-meta-text' }, meta.join(' · ')) : null)),
     quick ? h('button', { type: 'button', class: 'card-quick', onclick: quick.run }, h('span', { class: 'ic', html: quick.icon }), quick.label) : null);
 }
@@ -476,8 +484,6 @@ function openEditor(game, { isNew = false } = {}) {
       oninput: (e) => { draft.title = e.target.value; e.target.classList.remove('invalid'); },
     });
 
-    const started = h('input', { type: 'date', class: 'input', value: draft.startedAt || '', oninput: (e) => { draft.startedAt = e.target.value; } });
-    const finished = h('input', { type: 'date', class: 'input', value: draft.finishedAt || '', oninput: (e) => { draft.finishedAt = e.target.value; } });
 
     const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Статус' });
     const paintSeg = () => $$('button', seg).forEach((b) => {
@@ -491,18 +497,25 @@ function openEditor(game, { isNew = false } = {}) {
         onclick: () => {
           const prev = draft.status;
           draft.status = k;
-          // Удобные даты: начал играть — сегодня; закончил после «Играю» — сегодня
-          if (k === 'playing' && !draft.startedAt && (prev === 'backlog' || prev === 'wishlist')) {
-            draft.startedAt = todayISO(); started.value = draft.startedAt;
-          }
-          if ((k === 'completed' || k === 'dropped') && !draft.finishedAt && (startStatus === 'playing' || startStatus === 'shelved') && !isNew) {
-            draft.finishedAt = todayISO(); finished.value = draft.finishedAt;
-          }
+          // Даты ставятся сами (для статистики по годам): начал играть — сегодня; прошёл или бросил после «Играю» — сегодня
+          if (k === 'playing' && !draft.startedAt && (prev === 'backlog' || prev === 'wishlist')) draft.startedAt = todayISO();
+          if ((k === 'completed' || k === 'dropped') && !draft.finishedAt && (startStatus === 'playing' || startStatus === 'shelved') && !isNew) draft.finishedAt = todayISO();
           paintSeg();
+          paintRate();
         },
       }, h('i', { class: 'dot', style: { background: st.color } }), st.label));
     }
     paintSeg();
+
+    // В вишлисте игру ещё не оценить — только сказать, насколько она нужна
+    const rateBox = h('div', { class: 'field' });
+    function paintRate() {
+      const wish = draft.status === 'wishlist';
+      rateBox.replaceChildren(
+        h('span', { class: 'field-label' }, wish ? 'Насколько хочется' : 'Оценка'),
+        wish ? desireInput(draft.desire || 0, (v) => { draft.desire = v; }) : starInput(draft.rating || 0, (v) => { draft.rating = v; }));
+    }
+    paintRate();
 
     const platformList = [...new Set([...(draft.platforms || []), ...store.visible().map((g) => g.platform).filter(Boolean), ...COMMON_PLATFORMS])];
     const datalistId = 'platforms-dl';
@@ -519,12 +532,11 @@ function openEditor(game, { isNew = false } = {}) {
           ? h('button', { type: 'button', class: 'link-btn', onclick: () => linkRawg(draft, rerender) }, h('span', { class: 'ic', html: ICONS.search }), 'Найти в базе RAWG и подтянуть обложку, год и жанры')
           : null,
         h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Статус'), seg),
-        h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Оценка'), starInput(draft.rating || 0, (v) => { draft.rating = v; })),
+        rateBox,
         h('div', { class: 'row2' },
           field('Платформа', h('input', { type: 'text', class: 'input', list: datalistId, value: draft.platform || '', placeholder: 'Например, PC', oninput: (e) => { draft.platform = e.target.value.trim(); } }),
             h('datalist', { id: datalistId }, platformList.map((p) => h('option', { value: p })))),
           field('Часов в игре', h('input', { type: 'number', class: 'input', min: '0', step: '0.5', inputmode: 'decimal', value: draft.hours ?? '', placeholder: '—', oninput: (e) => { draft.hours = e.target.value === '' ? null : Number(e.target.value); } }))),
-        h('div', { class: 'row2' }, field('Начал', started), field('Закончил', finished)),
         h('div', { class: 'row2' },
           field('Год выхода', h('input', { type: 'number', class: 'input', min: '1950', max: '2100', inputmode: 'numeric', value: draft.year ?? '', placeholder: '—', oninput: (e) => { draft.year = e.target.value === '' ? null : Number(e.target.value); } })),
           field('Жанры', h('input', { type: 'text', class: 'input', value: (draft.genres || []).join(', '), placeholder: 'Через запятую', oninput: (e) => { draft.genres = e.target.value.split(',').map((s) => s.trim()).filter(Boolean); } }))),
@@ -731,6 +743,37 @@ function renderStatsView(root) {
     onOpen: (id) => openEditor(store.games.get(id)),
     cover: coverEl,
     actions: store.visible().length ? reportButtons() : null,
+  });
+}
+
+// ----- Лента «Для вас» -----
+
+function renderFeedView(root) {
+  renderFeed(root, {
+    key: () => cfg.rawgKey,
+    list: () => store.visible(),
+    onWish: async (r) => {
+      const existing = store.visible().find((g) => g.rawgId === r.rawgId);
+      if (existing) {
+        if (existing.status !== 'wishlist') await persist({ ...existing, status: 'wishlist' });
+        return existing.id;
+      }
+      const g = fromRawg(r, 'wishlist');
+      await persist(g);
+      enrichSteam(g);
+      return g.id;
+    },
+    onDesire: async (id, v) => {
+      const g = store.games.get(id);
+      if (g) await persist({ ...g, desire: v });
+    },
+    onPlayed: async (r) => {
+      const g = fromRawg(r, 'played');
+      await persist(g);
+      enrichSteam(g);
+      return g.id;
+    },
+    onOpen: (id) => { const g = store.games.get(id); if (g) openEditor(g); },
   });
 }
 

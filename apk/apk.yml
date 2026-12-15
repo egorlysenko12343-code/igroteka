@@ -41,6 +41,16 @@ jobs:
 
       - uses: android-actions/setup-android@v4
 
+      # Скачанные библиотеки хранятся между сборками — меньше запросов к Maven Central
+      - name: Кэш Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apk/package.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Собрать APK
         env:
           VERSION_CODE: ${{ github.run_number }}

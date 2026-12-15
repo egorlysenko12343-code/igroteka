@@ -3,6 +3,7 @@
 import { h, plural, ratingText, starsText } from './util.js';
 import { STATUSES } from './store.js';
 import { analyze, wishInfo } from './profile.js';
+import { faceSvg, DESIRE } from './desire.js';
 
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const MONTHS_FULL = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
@@ -68,9 +69,9 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
         data.push({ label: short ? `’${String(y).slice(2)}` : String(y), value: v, tip: `${y} год: ${games(v)}` });
       }
       panels.push(panel('Пройдено по годам', columns(data),
-        noDate ? h('p', { class: 'panel-note' }, `Ещё ${games(noDate)} без даты прохождения — укажите дату, и они появятся на графике.`) : null));
+        noDate ? h('p', { class: 'panel-note' }, `Ещё ${games(noDate)} без даты прохождения. Дата ставится сама, когда отмечаете игру из «Играю» пройденной.`) : null));
     } else if (noDate) {
-      panels.push(panel('Пройдено по годам', h('p', { class: 'panel-note' }, 'Укажите у пройденных игр дату прохождения — и здесь появится график по годам.')));
+      panels.push(panel('Пройдено по годам', h('p', { class: 'panel-note' }, 'График появится, когда вы отметите пройденной игру, в которую играете: дата прохождения ставится сама.')));
     }
   } else {
     const byMonth = Array(12).fill(0);
@@ -97,8 +98,9 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
     })), { compact: true })));
   }
 
-  // Лучшие
-  const best = [...rated].sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || '')).slice(0, 5);
+
+  // Лучшие — только пройденные до конца
+  const best = rated.filter((g) => g.status === 'completed').sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || '')).slice(0, 5);
   if (best.length) {
     panels.push(panel(year ? `Лучшие игры ${year} года` : 'Лучшие игры', h('ol', { class: 'best' },
       best.map((g) => h('li', {},
@@ -115,7 +117,7 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
     const wishGames = list.filter((g) => g.status === 'wishlist');
     const fitScore = new Map(w.fits.map((x) => [x.g.id, x]));
     const warn = new Map(w.warns.map((x) => [x.g.id, x]));
-    const order = [...wishGames].sort((a, b) => (fitScore.has(b.id) ? 1 : 0) - (fitScore.has(a.id) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6);
+    const order = [...wishGames].sort((a, b) => (b.desire || 0) - (a.desire || 0) || (fitScore.has(b.id) ? 1 : 0) - (fitScore.has(a.id) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6);
     const facts = [`${games(w.count)} ждут покупки`];
     if (w.upcoming) facts.push(`${w.upcoming} ещё не ${plural(w.upcoming, ['вышла', 'вышли', 'вышли'])}`);
     if (w.backlog) facts.push(`и ещё ${games(w.backlog)} в бэклоге`);
@@ -127,6 +129,7 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
           h('button', { type: 'button', class: 'best-row', onclick: () => onOpen(g.id) },
             h('span', { class: 'best-cover' }, cover(g, 120)),
             h('span', { class: 'best-title' }, g.title),
+            g.desire ? h('span', { class: 'wish-face', title: DESIRE[g.desire].label, html: faceSvg(g.desire, 22) }) : null,
             fitScore.has(g.id) ? h('span', { class: 'wish-mark good', title: `Под ваш вкус: ${fitScore.get(g.id).pros.slice(0, 3).join(', ')}` }, 'по вкусу')
               : warn.has(g.id) ? h('span', { class: 'wish-mark bad', title: `Настораживает: ${warn.get(g.id).cons.slice(0, 2).join(', ')}` }, 'под вопросом')
               : (g.year ? h('span', { class: 'muted small' }, String(g.year)) : null))))),

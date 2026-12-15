@@ -46,6 +46,9 @@ function normalize(x) {
     genres: (x.genres || []).map((g) => genreRu(g.name)),
     tags: tagNames(x.tags),
     rawgPlaytime: x.playtime || null,
+    rawgRating: x.rating || 0,
+    ratingsCount: x.ratings_count || 0,
+    metacritic: x.metacritic || null,
   };
 }
 
@@ -101,3 +104,38 @@ export function sized(url, w = 420) {
 }
 
 export const rawgPage = (slug) => `https://rawg.io/games/${encodeURIComponent(slug)}`;
+
+// ----- Для ленты рекомендаций -----
+
+// Подборка игр по жанру или тегу
+export async function discover(key, params, signal) {
+  const j = await get('/games', key, { page_size: '20', exclude_additions: 'true', ...params }, signal);
+  return { items: (j.results || []).map(normalize), more: !!j.next };
+}
+
+// Описание игры (на английском — так его отдаёт RAWG) и студии
+export async function aboutGame(key, rawgId, signal) {
+  const x = await get(`/games/${rawgId}`, key, {}, signal);
+  return {
+    description: String(x.description_raw || '').replace(/\r/g, '').trim(),
+    developers: (x.developers || []).map((d) => d.name).filter(Boolean),
+    metacritic: x.metacritic || null,
+    tags: tagNames(x.tags),
+    rawgPlaytime: x.playtime || null,
+  };
+}
+
+// Трейлеры (видео из Steam, если RAWG их знает)
+export async function trailers(key, rawgId, signal) {
+  try {
+    const j = await get(`/games/${rawgId}/movies`, key, {}, signal);
+    return (j.results || [])
+      .map((m) => ({ name: m.name || '', preview: https(m.preview), src: https((m.data && (m.data['480'] || m.data.max)) || '') }))
+      .filter((m) => m.src);
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    return [];
+  }
+}
+
+const https = (u) => (u ? String(u).replace(/^http:\/\//, 'https://') : '');
