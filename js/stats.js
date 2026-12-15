@@ -2,6 +2,7 @@
 
 import { h, plural, ratingText, starsText } from './util.js';
 import { STATUSES } from './store.js';
+import { analyze, wishInfo } from './profile.js';
 
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const MONTHS_FULL = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
@@ -9,7 +10,7 @@ const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
 
 const finYear = (g) => (g.finishedAt ? Number(g.finishedAt.slice(0, 4)) : null);
 
-export function renderStats(root, list, { year, onYear, onOpen, cover }) {
+export function renderStats(root, list, { year, onYear, onOpen, cover, profile, actions }) {
   const lib = list.filter((g) => STATUSES[g.status] && STATUSES[g.status].group === 'library');
   const years = [...new Set(lib.map(finYear).filter(Boolean))].sort((a, b) => b - a);
   if (year && !years.includes(Number(year))) year = '';
@@ -46,8 +47,8 @@ export function renderStats(root, list, { year, onYear, onOpen, cover }) {
     tile(dropped, plural(dropped, ['брошена', 'брошено', 'брошено'])),
     tile(hours ? Math.round(hours).toLocaleString('ru-RU') : '—', hours ? plural(Math.round(hours), ['час в играх', 'часа в играх', 'часов в играх']) : 'часов не указано'),
     tile(avg ? (avg / 2).toFixed(1).replace('.', ',') : '—', avg ? 'средняя оценка из 5' : 'оценок пока нет'),
-    tile(count('backlog'), 'в бэклоге'),
-    tile(count('wishlist'), 'в вишлисте'));
+    tile(count('backlog'), 'в бэклоге', '#/backlog'),
+    tile(count('wishlist'), 'в вишлисте', '#/wishlist'));
 
   const panels = [];
 
@@ -107,15 +108,44 @@ export function renderStats(root, list, { year, onYear, onOpen, cover }) {
           h('span', { class: 'stars-mini' }, starsText(g.rating))))))));
   }
 
+  // Вишлист
+  if (!year && count('wishlist')) {
+    const r = analyze(list);
+    const w = r.wish || wishInfo(list);
+    const wishGames = list.filter((g) => g.status === 'wishlist');
+    const fitScore = new Map(w.fits.map((x) => [x.g.id, x]));
+    const warn = new Map(w.warns.map((x) => [x.g.id, x]));
+    const order = [...wishGames].sort((a, b) => (fitScore.has(b.id) ? 1 : 0) - (fitScore.has(a.id) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6);
+    const facts = [`${games(w.count)} ждут покупки`];
+    if (w.upcoming) facts.push(`${w.upcoming} ещё не ${plural(w.upcoming, ['вышла', 'вышли', 'вышли'])}`);
+    if (w.backlog) facts.push(`и ещё ${games(w.backlog)} в бэклоге`);
+    panels.push(panel('Вишлист',
+      h('p', { class: 'panel-note wish-facts' }, `${facts.join(', ')}.`),
+      w.genres.length && w.genres[0][1] >= 2 ? bars(top(w.genres, 5), (l, v) => `${l}: ${games(v)} в вишлисте`) : null,
+      h('ol', { class: 'best wish-list' },
+        order.map((g) => h('li', {},
+          h('button', { type: 'button', class: 'best-row', onclick: () => onOpen(g.id) },
+            h('span', { class: 'best-cover' }, cover(g, 120)),
+            h('span', { class: 'best-title' }, g.title),
+            fitScore.has(g.id) ? h('span', { class: 'wish-mark good', title: `Под ваш вкус: ${fitScore.get(g.id).pros.slice(0, 3).join(', ')}` }, 'по вкусу')
+              : warn.has(g.id) ? h('span', { class: 'wish-mark bad', title: `Настораживает: ${warn.get(g.id).cons.slice(0, 2).join(', ')}` }, 'под вопросом')
+              : (g.year ? h('span', { class: 'muted small' }, String(g.year)) : null))))),
+      wishGames.length > order.length ? h('a', { class: 'link-btn small', href: '#/wishlist' }, `Весь вишлист (${wishGames.length}) →`) : null));
+  }
+
   if (!panels.length) {
     panels.push(h('div', { class: 'empty' }, h('p', {}, 'Отметьте игры как пройденные, поставьте оценки и даты — графики появятся здесь.')));
   }
 
-  root.replaceChildren(head, tiles, h('div', { class: 'panels' }, panels));
+  if (actions) {
+    const sel = head.querySelector('select');
+    head.append(h('div', { class: 'head-right' }, sel, actions));
+  }
+  root.replaceChildren(...[head, !year && profile ? profile : null, tiles, h('div', { class: 'panels' }, panels)].filter(Boolean));
 }
 
-function tile(num, label) {
-  return h('div', { class: 'tile' }, h('div', { class: 'tile-num' }, num), h('div', { class: 'tile-label' }, label));
+function tile(num, label, href) {
+  return h(href ? 'a' : 'div', { class: 'tile' + (href ? ' tile-link' : ''), href }, h('div', { class: 'tile-num' }, num), h('div', { class: 'tile-label' }, label));
 }
 
 function panel(title, ...body) {

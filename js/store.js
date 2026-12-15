@@ -85,6 +85,13 @@ export async function deleteGame(id) {
   await saveGame({ ...g, deleted: true });
 }
 
+// Очистить список на устройстве (например, вошёл другой аккаунт)
+export async function clearGames() {
+  await tx('games', 'readwrite', (s) => s.clear());
+  games.clear();
+  emit();
+}
+
 export async function metaGet(k) {
   const r = await tx('meta', 'readonly', (s) => s.get(k));
   return r ? r.v : undefined;

@@ -5,16 +5,22 @@ import { STATUSES } from './store.js';
 import * as rawg from './rawg.js';
 import { sync } from './sync.js';
 import { renderStats } from './stats.js';
+import { renderProfile } from './profile.js';
+import { PRESETS, presetSvg, avatarEl, fileToAvatar } from './avatars.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
-  ratingText, starsText, download, fileToCover, probeImage, toast, ICONS,
+  ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.6.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
 let buildInfo = null; // в APK: версия сборки и ссылка на свежий APK
+const NATIVE_AUTH_URL = 'com.igroteka.app://auth'; // ссылки из писем открывают приложение для Android или Windows
+const desktopVersion = (navigator.userAgent.match(/IgrotekaDesktop\/([\d.]+)/) || [])[1] || '';
+const isDesktopApp = !!desktopVersion; // приложение для Windows (окно с этим же сайтом)
+const authReturnUrl = () => (isNativeApp || isDesktopApp ? NATIVE_AUTH_URL : siteUrl());
 
 // ---------- Настройки ----------
 
@@ -39,8 +45,9 @@ function saveLocal(patch) {
 }
 const cfg = {
   get rawgKey() { return String(local.rawgKey || CONFIG.RAWG_KEY || '').trim(); },
-  get supabaseUrl() { return String(local.supabaseUrl || CONFIG.SUPABASE_URL || '').trim(); },
-  get supabaseKey() { return String(local.supabaseKey || CONFIG.SUPABASE_KEY || '').trim(); },
+  // Сервер синхронизации задаётся в config.js; поля в Настройках — только пока config.js пуст
+  get supabaseUrl() { return String(CONFIG.SUPABASE_URL || local.supabaseUrl || '').trim(); },
+  get supabaseKey() { return String(CONFIG.SUPABASE_URL ? CONFIG.SUPABASE_KEY || '' : local.supabaseKey || '').trim(); },
   get theme() { return local.theme || 'system'; },
 };
 
@@ -58,6 +65,9 @@ function applyTheme() {
 }
 
 // Ссылка на APK: из сборки, из config.js или по адресу сайта на GitHub Pages
+// Установщик для Windows лежит в том же разделе Releases, что и APK
+const exeUrl = () => apkUrl().replace(/igroteka\.apk$/, 'igroteka-setup.exe');
+
 function apkUrl() {
   if (buildInfo && buildInfo.apkUrl) return buildInfo.apkUrl;
   if (CONFIG.APK_URL) return CONFIG.APK_URL;
@@ -237,7 +247,7 @@ function emptyState(view, total) {
     h('p', {}, texts[1]),
     h('button', { type: 'button', class: 'btn primary', onclick: startAdd }, h('span', { class: 'ic', html: ICONS.plus }), 'Добавить игру'),
     sync.state === 'signedout' && view === 'library'
-      ? h('p', { class: 'muted small' }, 'Уже ведёте список на другом устройстве? Войдите в синхронизацию в ', h('a', { href: '#/settings' }, 'Настройках'), ' — игры подтянутся сами.')
+      ? h('p', { class: 'muted small' }, 'Уже ведёте список на другом устройстве? Войдите в аккаунт в ', h('a', { href: '#/settings' }, 'Настройках'), ' — игры подтянутся сами.')
       : null,
     !cfg.rawgKey && view === 'library'
       ? h('p', { class: 'muted small' }, 'Чтобы игры находились по названию вместе с обложками, вставьте ключ RAWG в ', h('a', { href: '#/settings' }, 'Настройках'), '.')
@@ -318,6 +328,7 @@ function fromRawg(r, status) {
   return newGame({
     title: r.title, status, platform, platforms: r.platforms, genres: r.genres, year: r.year,
     cover: r.image, images: [r.image, ...r.shots].filter(Boolean), rawgId: r.rawgId, rawgSlug: r.rawgSlug,
+    tags: r.tags, rawgPlaytime: r.rawgPlaytime,
   });
 }
 
@@ -638,6 +649,9 @@ function linkRawg(draft, rerender) {
       if (!draft.year) draft.year = r.year;
       if (!(draft.genres || []).length) draft.genres = r.genres;
       draft.platforms = r.platforms;
+      draft.tags = r.tags;
+      draft.rawgPlaytime = r.rawgPlaytime;
+      delete draft.detailsAt;
       if (!draft.platform && r.platforms.length === 1) draft.platform = r.platforms[0];
       draft.images = [r.image, ...r.shots].filter(Boolean);
       if (!draft.cover) draft.cover = r.image;
@@ -702,11 +716,21 @@ function openCoverPicker(draft, onDone) {
 // ----- Статистика -----
 
 function renderStatsView(root) {
+  if (cfg.rawgKey && !details.running && !details.autoStarted && missingDetails().length) {
+    details.autoStarted = true;
+    setTimeout(() => runDetails(), 0);
+  }
   renderStats(root, store.visible(), {
+    profile: renderProfile(store.visible(), {
+      enrich: cfg.rawgKey ? { running: details.running, done: details.done, total: details.total, missing: missingDetails().length } : null,
+      onEnrich: () => runDetails(),
+      onOpen: (id) => openEditor(store.games.get(id)),
+    }),
     year: ui.statsYear,
     onYear: (y) => { ui.statsYear = y; renderStatsView(root); },
     onOpen: (id) => openEditor(store.games.get(id)),
     cover: coverEl,
+    actions: store.visible().length ? reportButtons() : null,
   });
 }
 
@@ -719,52 +743,102 @@ function renderSettings(root) {
     h('div', { class: 'view-head' }, h('h1', {}, 'Настройки')),
     configBroken ? h('div', { class: 'notice error' }, 'Файл config.js испорчен, поэтому ключи из него не прочитались. Скорее всего, где-то пропала кавычка или запятая — сравните его с примером в инструкции.') : null,
     h('div', { class: 'settings' },
+      h('section', { class: 'panel', id: 'me-section' }),
       h('section', { class: 'panel', id: 'sync-section' }),
-      rawgSection(),
+      CONFIG.RAWG_KEY ? null : rawgSection(),
       installSection(),
       themeSection(),
       h('section', { class: 'panel', id: 'data-section' }),
       h('p', { class: 'muted small about' }, `Игротека ${VERSION}. Данные об играх и картинки — `, h('a', { href: 'https://rawg.io', target: '_blank', rel: 'noopener' }, 'RAWG.io'), '. Вертикальные обложки — из Steam, если игра там есть.'))].filter(Boolean));
+  refreshMeSection();
   refreshSyncSection();
   refreshDataSection();
+}
+
+// Куда ведут ссылки из писем (подтверждение почты, сброс пароля)
+function siteUrl() {
+  if (buildInfo && buildInfo.siteUrl) return buildInfo.siteUrl;
+  return location.origin + location.pathname;
+}
+
+const authUi = { mode: 'login', msg: '', err: '' };
+
+function authErrorText(ex) {
+  const m = (ex && ex.message) || String(ex);
+  if (/invalid login|invalid credentials/i.test(m)) return 'Неверная почта или пароль.';
+  if (/email not confirmed/i.test(m)) return 'Почта ещё не подтверждена — откройте ссылку из письма.';
+  if (/already registered|already been registered|user already exists/i.test(m)) return 'Такой аккаунт уже есть — войдите или восстановите пароль.';
+  if (/signups not allowed|signup.*disabled/i.test(m)) return 'Регистрация сейчас закрыта.';
+  if (/password.*(at least|short|weak)/i.test(m)) return 'Пароль слишком короткий: нужно хотя бы 6 символов.';
+  if (/rate limit|too many/i.test(m)) return 'Слишком много попыток или писем. Подождите немного и попробуйте снова.';
+  return `Не получилось: ${m}`;
 }
 
 function refreshSyncSection() {
   const el = $('#sync-section');
   if (!el) return;
   const s = sync.state;
-  const parts = [h('h2', {}, 'Синхронизация между устройствами')];
+  const parts = [h('h2', {}, 'Аккаунт')];
 
   if (s === 'off') {
     parts.push(
-      h('p', {}, 'Сейчас список хранится только на этом устройстве. Чтобы он был одинаковым на телефоне и компьютере, подключите бесплатную базу Supabase — по шагам в инструкции.'),
+      h('p', {}, 'Сейчас список хранится только на этом устройстве. Чтобы появились аккаунты и список был одинаковым на телефоне и компьютере, подключите бесплатную базу Supabase — по шагам в инструкции.'),
       connectionForm(true));
   } else if (s === 'error' && !sync.configured) {
     parts.push(h('p', { class: 'error-text' }, sync.error), connectionForm(true));
   } else if (s === 'signedout') {
-    const email = h('input', { type: 'email', class: 'input', autocomplete: 'username', placeholder: 'почта', 'aria-label': 'Почта' });
-    const pass = h('input', { type: 'password', class: 'input', autocomplete: 'current-password', placeholder: 'пароль', 'aria-label': 'Пароль' });
-    const err = h('p', { class: 'error-text', hidden: true });
-    const btn = h('button', { type: 'submit', class: 'btn primary' }, 'Войти');
-    parts.push(
-      h('p', {}, 'Войдите с почтой и паролем пользователя, которого вы создали в Supabase. Вход нужен один раз на каждом устройстве.'),
-      h('form', {
-        class: 'login', onsubmit: async (e) => {
-          e.preventDefault();
-          err.hidden = true;
-          btn.disabled = true; btn.textContent = 'Вхожу…';
-          try {
-            await sync.signIn(email.value, pass.value);
-          } catch (ex) {
-            err.textContent = /invalid/i.test(ex.message || '') ? 'Неверная почта или пароль.' : `Не получилось войти: ${ex.message || ex}`;
-            err.hidden = false;
-            btn.disabled = false; btn.textContent = 'Войти';
+    parts.push(h('p', {}, 'Войдите или создайте аккаунт — тогда список будет одинаковым на всех ваших устройствах.'));
+
+    const mode = authUi.mode;
+    if (mode !== 'reset') {
+      parts.push(h('div', { class: 'seg auth-tabs', role: 'tablist' },
+        [['login', 'Вход'], ['register', 'Регистрация']].map(([k, l]) => h('button', {
+          type: 'button', role: 'tab', class: mode === k ? 'active' : '', 'aria-selected': String(mode === k),
+          onclick: () => { authUi.mode = k; authUi.err = ''; authUi.msg = ''; refreshSyncSection(); },
+        }, l))));
+    }
+    const email = h('input', { type: 'email', class: 'input', autocomplete: 'username', placeholder: 'почта', 'aria-label': 'Почта', required: true, value: authUi.email || '', oninput: (e) => { authUi.email = e.target.value.trim(); } });
+    const pass = h('input', { type: 'password', class: 'input', autocomplete: mode === 'register' ? 'new-password' : 'current-password', placeholder: mode === 'register' ? 'пароль, от 6 символов' : 'пароль', 'aria-label': 'Пароль', required: true, minlength: mode === 'register' ? '6' : null });
+    const btn = h('button', { type: 'submit', class: 'btn primary' }, { login: 'Войти', register: 'Создать аккаунт', reset: 'Отправить ссылку' }[mode]);
+    const busy = (on) => { btn.disabled = on; };
+    parts.push(h('form', {
+      class: 'login', onsubmit: async (e) => {
+        e.preventDefault();
+        authUi.err = ''; authUi.msg = '';
+        authUi.email = email.value.trim();
+        busy(true);
+        try {
+          if (mode === 'login') await sync.signIn(email.value, pass.value);
+          else if (mode === 'register') {
+            const needConfirm = await sync.signUp(email.value, pass.value, authReturnUrl());
+            if (needConfirm) { authUi.msg = `Почти готово! На ${email.value.trim()} пришло письмо — откройте ссылку из него, чтобы подтвердить почту. Если после этого вход не случился сам, войдите здесь с этим паролем.`; authUi.mode = 'login'; }
+          } else {
+            await sync.resetPassword(email.value, `${authReturnUrl()}?reset=1`);
+            authUi.msg = 'Письмо со ссылкой для нового пароля отправлено. Откройте ссылку на этом же устройстве.';
+            authUi.mode = 'login';
           }
-        },
-      }, email, pass, btn),
-      err,
-      h('details', { class: 'more' }, h('summary', {}, 'Изменить подключение к Supabase'), connectionForm(false)));
+        } catch (ex) {
+          authUi.err = authErrorText(ex);
+        }
+        busy(false);
+        refreshSyncSection();
+      },
+    }, email, mode !== 'reset' ? pass : null, btn));
+    parts.push(h('button', { type: 'button', class: 'link-btn small forgot', onclick: () => { authUi.mode = mode === 'reset' ? 'login' : 'reset'; authUi.err = ''; authUi.msg = ''; refreshSyncSection(); } },
+      mode === 'reset' ? '← Назад ко входу' : 'Забыли пароль?'));
+    if (authUi.msg) parts.push(h('p', { class: 'ok-text' }, authUi.msg));
+    if (authUi.err) parts.push(h('p', { class: 'error-text' }, authUi.err));
   } else {
+    if (sync.recovery) {
+      const np = h('input', { type: 'password', class: 'input', autocomplete: 'new-password', placeholder: 'новый пароль, от 6 символов', 'aria-label': 'Новый пароль', minlength: '6', required: true, value: authUi.newPass || '', oninput: (e) => { authUi.newPass = e.target.value; } });
+      parts.push(h('div', { class: 'notice' },
+        h('p', {}, h('b', {}, 'Задайте новый пароль')),
+        h('form', { class: 'login', onsubmit: async (e) => {
+          e.preventDefault();
+          try { await sync.updatePassword(np.value); authUi.newPass = ''; toast('Пароль изменён'); refreshSyncSection(); }
+          catch (ex) { authUi.err = authErrorText(ex); refreshSyncSection(); }
+        } }, np, h('button', { type: 'submit', class: 'btn primary' }, 'Сохранить пароль'))));
+    }
     const statusLine = {
       idle: sync.lastSyncAt ? `Синхронизировано: ${fmtDate(sync.lastSyncAt, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Готово к синхронизации',
       syncing: 'Синхронизирую…',
@@ -774,12 +848,106 @@ function refreshSyncSection() {
     parts.push(
       h('p', {}, 'Вы вошли как ', h('b', {}, (sync.user && sync.user.email) || '—'), '. Изменения отправляются сами через пару секунд.'),
       h('p', { class: s === 'error' ? 'error-text' : 'muted' }, statusLine),
+      authUi.err ? h('p', { class: 'error-text' }, authUi.err) : null,
       h('div', { class: 'btn-row' },
         h('button', { type: 'button', class: 'btn primary', disabled: s === 'syncing', onclick: () => sync.run() }, h('span', { class: 'ic', html: ICONS.sync }), 'Синхронизировать сейчас'),
-        h('button', { type: 'button', class: 'btn ghost', onclick: () => sync.signOut() }, 'Выйти')),
-      h('details', { class: 'more' }, h('summary', {}, 'Изменить подключение к Supabase'), connectionForm(false)));
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => { authUi.err = ''; sync.signOut(); } }, 'Выйти')),
+      sync.profilesMissing ? h('p', { class: 'muted small' }, 'Имя и аватарка пока сохраняются только на этом устройстве: сервер ещё не обновлён.') : null);
   }
-  el.replaceChildren(...parts);
+  // Перерисовка не должна сбивать набор: возвращаем фокус в то же поле
+  const active = el.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
+  el.replaceChildren(...parts.filter(Boolean));
+  if (active) {
+    const again = el.querySelector(`[aria-label="${active}"]`);
+    if (again) again.focus();
+  }
+}
+
+// ----- Профиль: имя и аватарка -----
+
+const ME_KEY = 'igroteka.me';
+function readMe() { try { return JSON.parse(localStorage.getItem(ME_KEY)) || {}; } catch { return {}; } }
+let me = readMe();
+let meUserId = null;
+const saveProfileSoon = debounce(() => sync.saveProfile(me), 800);
+
+function setMe(patch) {
+  me = { ...me, ...patch, updatedAt: Date.now() };
+  if (sync.user) me.uid = sync.user.id;
+  localStorage.setItem(ME_KEY, JSON.stringify(me));
+  renderMeButton();
+  if (sync.user) saveProfileSoon();
+}
+
+// После входа: берём имя и аватарку из облака
+async function syncMe() {
+  const u = sync.user;
+  if (!u) { meUserId = null; renderMeButton(); return; }
+  if (u.id === meUserId) return;
+  meUserId = u.id;
+  // Профиль на устройстве от другого аккаунта — не переносим его
+  if (me.uid && me.uid !== u.id) { me = {}; localStorage.removeItem(ME_KEY); }
+  if (!me.uid && (me.nickname || me.avatar)) me.uid = u.id;
+  const remote = await sync.loadProfile();
+  if (remote && (remote.nickname || remote.avatar)) {
+    const at = Date.parse(remote.updated_at) || 0;
+    if (!me.updatedAt || at >= me.updatedAt) {
+      me = { nickname: remote.nickname || '', avatar: remote.avatar || '', updatedAt: at, uid: u.id };
+      localStorage.setItem(ME_KEY, JSON.stringify(me));
+    } else await sync.saveProfile(me);
+  } else if (me.nickname || me.avatar) {
+    await sync.saveProfile(me);
+  }
+  renderMeButton();
+  if (currentView() === 'settings') refreshMeSection();
+}
+
+const myName = () => me.nickname || (sync.user && sync.user.email ? sync.user.email.split('@')[0] : '');
+
+function renderMeButton() {
+  const b = $('#me-btn');
+  if (!b) return;
+  const show = !!(me.nickname || me.avatar || sync.user);
+  b.hidden = !show;
+  if (show) {
+    b.replaceChildren(avatarEl(me.avatar, myName(), 30));
+    b.title = myName() ? `Профиль: ${myName()}` : 'Профиль';
+  }
+}
+
+function refreshMeSection() {
+  const el = $('#me-section');
+  if (!el) return;
+  const name = h('input', {
+    type: 'text', class: 'input', value: me.nickname || '', placeholder: 'Как вас называть', maxlength: '40', 'aria-label': 'Имя',
+    oninput: debounce((e) => { setMe({ nickname: e.target.value.trim() }); big.replaceChildren(avatarEl(me.avatar, myName(), 72)); }, 400),
+  });
+  const big = h('div', { class: 'me-big' }, avatarEl(me.avatar, myName(), 72));
+  const pick = (value) => { setMe({ avatar: value }); refreshMeSection(); };
+  const fileInput = h('input', {
+    type: 'file', accept: 'image/*', hidden: true,
+    onchange: async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try { pick(await fileToAvatar(f)); } catch { toast('Не получилось открыть картинку'); }
+    },
+  });
+  el.replaceChildren(
+    h('h2', {}, 'Профиль'),
+    h('div', { class: 'me-row' }, big, h('label', { class: 'field me-name' }, h('span', { class: 'field-label' }, 'Имя'), name)),
+    h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Аватарка'),
+      h('div', { class: 'avatar-grid' },
+        PRESETS.map((p) => h('button', {
+          type: 'button', class: 'avatar-pick' + (me.avatar === `preset:${p.id}` ? ' active' : ''), 'aria-label': `Аватарка ${p.id}`,
+          onclick: () => pick(`preset:${p.id}`), html: presetSvg(p.id, 40),
+        })))),
+    h('div', { class: 'btn-row' },
+      h('button', { type: 'button', class: 'btn ghost small', onclick: () => fileInput.click() }, h('span', { class: 'ic', html: ICONS.upload }), 'Своя картинка'),
+      me.avatar ? h('button', { type: 'button', class: 'btn ghost small', onclick: () => pick('') }, 'Убрать аватарку') : null,
+      fileInput),
+    h('p', { class: 'muted small' }, sync.user
+      ? 'Имя и аватарка видны в шапке и в отчёте и одинаковы на всех ваших устройствах.'
+      : 'Имя и аватарка видны в шапке и в отчёте. Войдите в аккаунт, чтобы они были одинаковыми на всех устройствах.'));
 }
 
 function connectionForm(primary) {
@@ -838,6 +1006,13 @@ function installSection() {
       url ? h('p', { class: 'muted small apk-note' }, 'Откройте скачанный файл — Android предложит обновить приложение. Игры и вход сохранятся.') : null);
   }
 
+  if (isDesktopApp) {
+    return h('section', { class: 'panel' },
+      h('h2', {}, 'Приложение для Windows'),
+      h('p', {}, `Вы в приложении для Windows, версия ${desktopVersion}. Обновления Игротеки приходят сами — переустанавливать ничего не нужно.`),
+      url ? apkBlockEl(url, false) : null);
+  }
+
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const android = /android/i.test(navigator.userAgent);
@@ -857,13 +1032,22 @@ function installSection() {
     content = h('p', {}, 'На компьютере: в Chrome или Edge нажмите значок установки в адресной строке (или меню ⋮ → «Установить приложение»). На Android: меню ⋮ в Chrome → «Добавить на гл. экран» / «Установить».');
   }
 
-  const apkBlock = url ? h('div', { class: 'apk-block' },
-    h('h3', {}, 'APK для Android'),
-    h('p', {}, 'Отдельное приложение-файл: ставится на телефон с Android, работает без интернета, игры подтягиваются через синхронизацию.'),
-    h('a', { class: android ? 'btn primary' : 'btn ghost', href: url, target: '_blank', rel: 'noopener' }, h('span', { class: 'ic', html: ICONS.download }), 'Скачать APK'),
-    h('p', { class: 'muted small apk-note' }, 'Откройте скачанный файл на телефоне. Если Android спросит, разрешите установку из этого источника. В приложении один раз войдите в синхронизацию.')) : null;
+  const windows = /windows/i.test(navigator.userAgent);
+  const exeBlock = url ? h('div', { class: 'apk-block' },
+    h('h3', {}, 'Приложение для Windows'),
+    h('p', {}, 'Ставится как обычная программа: ярлык на рабочем столе и в меню «Пуск». Обновления приходят сами.'),
+    h('a', { class: windows ? 'btn primary' : 'btn ghost', href: exeUrl(), target: '_blank', rel: 'noopener' }, h('span', { class: 'ic', html: ICONS.download }), 'Скачать для Windows'),
+    h('p', { class: 'muted small apk-note' }, 'Откройте скачанный igroteka-setup.exe. Если Windows покажет «Система Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».')) : null;
 
-  return h('section', { class: 'panel' }, h('h2', {}, 'Установка'), content, apkBlock);
+  return h('section', { class: 'panel' }, h('h2', {}, 'Установка'), content, url ? apkBlockEl(url, android) : null, exeBlock);
+}
+
+function apkBlockEl(url, primary) {
+  return h('div', { class: 'apk-block' },
+    h('h3', {}, 'APK для Android'),
+    h('p', {}, 'Отдельное приложение-файл: ставится на телефон с Android, работает без интернета, игры подтягиваются через аккаунт.'),
+    h('a', { class: primary ? 'btn primary' : 'btn ghost', href: url, target: '_blank', rel: 'noopener' }, h('span', { class: 'ic', html: ICONS.download }), 'Скачать APK'),
+    h('p', { class: 'muted small apk-note' }, 'Откройте скачанный файл на телефоне. Если Android спросит, разрешите установку из этого источника. В приложении один раз войдите в аккаунт.'));
 }
 
 function themeSection() {
@@ -892,12 +1076,42 @@ function refreshDataSection() {
       h('button', { type: 'button', class: 'btn ghost', onclick: exportJson }, h('span', { class: 'ic', html: ICONS.download }), 'Скачать копию'),
       h('button', { type: 'button', class: 'btn ghost', onclick: () => fileInput.click() }, h('span', { class: 'ic', html: ICONS.upload }), 'Загрузить из копии'),
       h('button', { type: 'button', class: 'btn ghost', onclick: exportCsv }, 'Таблица для Excel'),
-      fileInput));
+      fileInput),
+    h('h3', { class: 'sub' }, 'Отчёт'),
+    h('p', {}, 'Игровой профиль, вишлист, графики и весь список одним файлом — удобно сохранить или отправить.'),
+    reportButtons('btn-row'));
+}
+
+// ----- Отчёт PDF / Word -----
+
+let reportBusy = false;
+async function makeReport(kind) {
+  if (reportBusy) return;
+  if (!store.visible().length) { toast('Сначала добавьте игры — отчёт пока пустой'); return; }
+  reportBusy = true;
+  toast(kind === 'pdf' ? 'Собираю PDF…' : 'Собираю файл Word…');
+  try {
+    const { buildModel, makePdf, makeDocx, reportName } = await import('./report.js');
+    const model = await buildModel(store.visible(), { ...me, nickname: myName() });
+    const blob = kind === 'pdf' ? await makePdf(model) : await makeDocx(model);
+    await saveFile(reportName(kind === 'pdf' ? 'pdf' : 'docx'), blob);
+    toast('Отчёт готов');
+  } catch (e) {
+    console.error('report', e);
+    toast(`Не получилось собрать отчёт: ${e.message || e}`);
+  }
+  reportBusy = false;
+}
+
+function reportButtons(cls = 'report-btns') {
+  return h('div', { class: cls },
+    h('button', { type: 'button', class: 'btn ghost small', title: 'Отчёт в PDF', onclick: () => makeReport('pdf') }, h('span', { class: 'ic', html: ICONS.download }), 'PDF'),
+    h('button', { type: 'button', class: 'btn ghost small', title: 'Отчёт для Word', onclick: () => makeReport('docx') }, h('span', { class: 'ic', html: ICONS.download }), 'Word'));
 }
 
 function exportJson() {
   const list = store.visible().map(store.clean);
-  download(`igroteka-${todayISO()}.json`, JSON.stringify({ app: 'igroteka', version: 1, exportedAt: new Date().toISOString(), games: list }, null, 2), 'application/json');
+  saveFile(`igroteka-${todayISO()}.json`, new Blob([JSON.stringify({ app: 'igroteka', version: 1, exportedAt: new Date().toISOString(), games: list }, null, 2)], { type: 'application/json' }));
 }
 
 function exportCsv() {
@@ -910,7 +1124,7 @@ function exportCsv() {
   ];
   const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
   const rows = [cols.map(([n]) => q(n)).join(';'), ...store.visible().sort(byTitle).map((g) => cols.map(([, fn]) => q(fn(g))).join(';'))];
-  download(`igroteka-${todayISO()}.csv`, '﻿' + rows.join('\r\n'), 'text/csv;charset=utf-8');
+  saveFile(`igroteka-${todayISO()}.csv`, new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
 }
 
 async function importJson(file) {
@@ -928,6 +1142,60 @@ async function importJson(file) {
   await store.saveMany(toSave);
   sync.schedule();
   toast(toSave.length ? `Загружено: ${toSave.length} ${plural(toSave.length, ['игра', 'игры', 'игр'])}` : 'Новых игр в файле нет — всё уже на месте');
+}
+
+// ---------- Теги, студии и длительность игр из RAWG (для игрового профиля) ----------
+
+const details = { running: false, done: 0, total: 0, autoStarted: false };
+const normTitle = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+const missingDetails = () => store.visible().filter((g) => (g.rawgId ? !g.detailsAt : !g.rawgTried));
+
+async function runDetails() {
+  const key = cfg.rawgKey;
+  if (!key || details.running) return;
+  const todo = missingDetails().map((g) => g.id);
+  if (!todo.length) return;
+  Object.assign(details, { running: true, done: 0, total: todo.length });
+  const rerender = () => { if (currentView() === 'stats') renderStatsView($('#view')); };
+  rerender();
+  let batch = [];
+  const flush = async () => { if (batch.length) { const b = batch; batch = []; await store.putRaw(b.map((g) => ({ ...g, updatedAt: Date.now(), dirty: true }))); } };
+  for (const id of todo) {
+    const g = store.games.get(id);
+    if (!g || g.deleted) { details.done++; continue; }
+    try {
+      if (g.rawgId) {
+        const d = await rawg.gameDetails(key, g.rawgId);
+        batch.push({
+          ...store.games.get(id),
+          tags: d.tags, developers: d.developers, rawgPlaytime: d.rawgPlaytime,
+          genres: g.genres && g.genres.length ? g.genres : d.genres,
+          year: g.year || d.year,
+          detailsAt: Date.now(),
+        });
+      } else {
+        // Игра добавлена вручную: ищем точное совпадение названия
+        const found = (await rawg.searchGames(key, g.title)).find((r) => normTitle(r.title) === normTitle(g.title));
+        const cur = store.games.get(id);
+        batch.push(found ? {
+          ...cur, rawgId: found.rawgId, rawgSlug: found.rawgSlug, tags: found.tags, rawgPlaytime: found.rawgPlaytime,
+          genres: cur.genres && cur.genres.length ? cur.genres : found.genres, year: cur.year || found.year,
+          platforms: found.platforms, images: [...new Set([...(cur.images || []), found.image, ...found.shots].filter(Boolean))],
+          cover: cur.cover || found.image, rawgTried: true,
+        } : { ...cur, rawgTried: true });
+      }
+    } catch (e) {
+      if (e.kind === 'key' || e.kind === 'network') break;
+    }
+    details.done++;
+    if (batch.length >= 5) { await flush(); store.emit(); }
+    else rerender();
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  await flush();
+  details.running = false;
+  sync.schedule();
+  store.emit();
 }
 
 // ---------- Верхняя панель, подсказки, запуск ----------
@@ -1004,7 +1272,13 @@ async function init() {
   }
 
   store.onChange(onDataChange);
-  sync.onChange(() => { updateSyncButton(); if (currentView() === 'settings') refreshSyncSection(); else if (listCtx) updateList(); });
+  sync.onChange(() => {
+    updateSyncButton();
+    syncMe();
+    if (sync.notice) { toast(sync.notice); sync.notice = ''; }
+    if (sync.recovery && currentView() !== 'settings') { location.hash = '#/settings'; toast('Задайте новый пароль'); }
+    if (currentView() === 'settings') { refreshSyncSection(); refreshMeSection(); } else if (listCtx) updateList();
+  });
   addEventListener('hashchange', () => {
     $$('dialog[open]').forEach((d) => d.close());
     render();
@@ -1013,6 +1287,26 @@ async function init() {
   });
   render();
   updateSyncButton();
+  renderMeButton();
+
+  // Приложение для Android: сюда ведут ссылки из писем (подтверждение почты, сброс пароля)
+  if (isNativeApp && window.Capacitor.Plugins.App) {
+    window.Capacitor.Plugins.App.addListener('appUrlOpen', async ({ url }) => {
+      if (!url || !url.startsWith(NATIVE_AUTH_URL)) return;
+      const q = new URL(url.replace(NATIVE_AUTH_URL, 'https://x/auth'));
+      const code = q.searchParams.get('code');
+      if (code) {
+        try {
+          await sync.exchangeCode(code);
+          if (q.searchParams.get('reset')) { sync.recovery = true; sync.emit(); location.hash = '#/settings'; }
+          else toast('Вы вошли');
+        }
+        catch (e) { toast(`Вход не удался: ${e.message || e}`); }
+      } else if (q.searchParams.get('error_description')) {
+        toast(`Вход не удался: ${q.searchParams.get('error_description')}`);
+      }
+    });
+  }
 
   sync.configure(cfg.supabaseUrl, cfg.supabaseKey);
   addEventListener('online', () => sync.run());

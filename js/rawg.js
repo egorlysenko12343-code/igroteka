@@ -44,6 +44,25 @@ function normalize(x) {
     shots: (x.short_screenshots || []).map((s) => s.image).filter((u) => u && u !== image).slice(0, 6),
     platforms: (x.platforms || []).map((p) => p.platform && p.platform.name).filter(Boolean),
     genres: (x.genres || []).map((g) => genreRu(g.name)),
+    tags: tagNames(x.tags),
+    rawgPlaytime: x.playtime || null,
+  };
+}
+
+// Английские названия тегов (по ним строится игровой профиль)
+function tagNames(tags) {
+  return (tags || []).filter((t) => !t.language || t.language === 'eng').map((t) => t.name).filter(Boolean);
+}
+
+// Подробности об игре: теги, студии, средняя длительность
+export async function gameDetails(key, rawgId, signal) {
+  const x = await get(`/games/${rawgId}`, key, {}, signal);
+  return {
+    tags: tagNames(x.tags),
+    developers: (x.developers || []).map((d) => d.name).filter(Boolean),
+    rawgPlaytime: x.playtime || null,
+    genres: (x.genres || []).map((g) => genreRu(g.name)),
+    year: x.released ? Number(x.released.slice(0, 4)) : null,
   };
 }
 

@@ -87,6 +87,24 @@ export function download(filename, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+// Сохранить файл: в браузере — скачать, в приложении для Android — «Сохранить или отправить»
+export async function saveFile(filename, blob) {
+  const cap = window.Capacitor;
+  const native = cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform();
+  if (native && cap.Plugins && cap.Plugins.Filesystem && cap.Plugins.Share) {
+    const data = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(',')[1]);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+    const { uri } = await cap.Plugins.Filesystem.writeFile({ path: filename, data, directory: 'CACHE' });
+    await cap.Plugins.Share.share({ title: filename, files: [uri], dialogTitle: 'Сохранить или отправить' });
+    return;
+  }
+  download(filename, blob);
+}
+
 export function loadScript(src) {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`script[data-src="${src}"]`)) return resolve();
