@@ -1,7 +1,7 @@
 // Лента «Для вас»: игры подбираются по вкусу, листаются как в TikTok —
 // по одной на экран, с трейлером (или скриншотами) и описанием.
 
-import { h, toast, ICONS } from './util.js';
+import { h, toast, loadScript, ICONS } from './util.js';
 import * as rawg from './rawg.js';
 import { analyze, fitOf, slugsFor, genreSlug, labelsOf } from './profile.js';
 import { desireInput } from './desire.js';
@@ -20,7 +20,7 @@ const S = {
   exhausted: false,
   error: '',
   active: 0,
-  muted: true,
+  muted: true, // берётся из настроек ниже
   profile: null,
   ctx: null,
   els: null,
@@ -33,6 +33,10 @@ function readPrefs() {
   try { return { hidden: [], bias: {}, ...JSON.parse(localStorage.getItem(PREFS_KEY)) }; } catch { return { hidden: [], bias: {} }; }
 }
 let prefs = readPrefs();
+// Звук включён, пока человек сам его не выключит
+S.muted = prefs.sound === false;
+S.autoMuted = false; // браузер не дал включить звук без нажатия
+S.unmutedAt = 0;
 function savePrefs() {
   prefs.hidden = prefs.hidden.slice(-600);
   localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -164,15 +168,76 @@ async function ensureDetails(it) {
   if (!it || it.detailsState || !S.ctx) return;
   it.detailsState = 'loading';
   const key = S.ctx.key();
-  const [about, movies] = await Promise.all([
-    rawg.aboutGame(key, it.r.rawgId).catch(() => null),
-    rawg.trailers(key, it.r.rawgId).catch(() => []),
+  const r = it.r;
+  const [about, rawgMovies, appId] = await Promise.all([
+    rawg.aboutGame(key, r.rawgId).catch(() => null),
+    rawg.trailers(key, r.rawgId).catch(() => []),
+    S.ctx.steamInfo ? rawg.steamAppId(key, r.rawgId).catch(() => null) : Promise.resolve(null),
   ]);
+  let steam = null;
+  if (appId && S.ctx.steamInfo) steam = await S.ctx.steamInfo(appId).catch(() => null);
   it.about = about;
-  it.movies = movies;
+  it.appId = appId;
+
+  // Описание на русском: из Steam (как на странице магазина), иначе из Википедии
+  let ru = null;
+  if (steam && steam.found && isRussian(steam.short)) {
+    ru = { text: sentences(steam.short, 4, 480), source: 'Steam', link: `https://store.steampowered.com/app/${appId}/` };
+  }
+  if (!ru) ru = await wikiRu(r.title).catch(() => null);
+  it.ru = ru;
+
+  // Трейлеры: из Steam (со звуком, свежие), иначе из RAWG
+  const steamMovies = steam && steam.found ? (steam.movies || []) : [];
+  it.movies = steamMovies.length ? steamMovies : rawgMovies.map((m) => ({ name: m.name, poster: m.preview, mp4: m.src, webm: '', hls: '' }));
+  it.sources = it.movies.flatMap((m) => [
+    m.mp4 && { kind: 'mp4', url: m.mp4, poster: m.poster },
+    m.webm && { kind: 'webm', url: m.webm, poster: m.poster },
+    m.hls && { kind: 'hls', url: m.hls, poster: m.poster },
+  ].filter(Boolean));
+  it.srcIdx = 0;
   it.detailsState = 'done';
   paintDetails(it);
   if (S.items[S.active] === it) startMedia(it);
+}
+
+const isRussian = (t) => {
+  const s = String(t || '');
+  const letters = s.match(/\p{L}/gu) || [];
+  const cyr = s.match(/[а-яё]/giu) || [];
+  return letters.length > 20 && cyr.length / letters.length > 0.5;
+};
+
+// Первые несколько предложений, не длиннее max знаков
+function sentences(text, n, max) {
+  const parts = String(text || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?…])\s+(?=[«"A-ZА-ЯЁ0-9])/u);
+  let out = '';
+  for (const p of parts.slice(0, n)) {
+    if (out && (out + ' ' + p).length > max) break;
+    out = out ? `${out} ${p}` : p;
+  }
+  return out || String(text || '').slice(0, max);
+}
+
+// Краткое описание игры из русской Википедии
+async function wikiRu(title) {
+  const api = 'https://ru.wikipedia.org/w/api.php';
+  const q = new URLSearchParams({ action: 'query', list: 'search', srsearch: `${title} игра`, srlimit: '5', format: 'json', origin: '*' });
+  const res = await fetch(`${api}?${q}`);
+  if (!res.ok) return null;
+  const hits = ((await res.json()).query || {}).search || [];
+  const want = new Set([normTitle(title), baseTitle(title)]);
+  for (const hit of hits) {
+    const t = normTitle(hit.title.replace(/\s*\([^)]*\)\s*$/, ''));
+    if (!want.has(t)) continue;
+    const sres = await fetch(`https://ru.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`);
+    if (!sres.ok) continue;
+    const sum = await sres.json();
+    if (!sum || sum.type === 'disambiguation' || !sum.extract) continue;
+    if (!/игр/i.test(`${sum.description || ''} ${sum.extract}`)) continue;
+    return { text: sentences(sum.extract, 3, 420), source: 'Википедия', link: (sum.content_urls && sum.content_urls.desktop && sum.content_urls.desktop.page) || '' };
+  }
+  return null;
 }
 
 // ---------- Отрисовка ----------
@@ -187,7 +252,9 @@ export function renderFeed(root, ctx) {
   const nav = h('div', { class: 'feed-nav' },
     h('button', { type: 'button', class: 'feed-nav-btn', 'aria-label': 'Предыдущая игра', html: ICONS.up, onclick: () => go(-1) }),
     h('button', { type: 'button', class: 'feed-nav-btn', 'aria-label': 'Следующая игра', html: ICONS.down, onclick: () => go(1) }));
-  root.replaceChildren(h('section', { class: 'feed-wrap' }, feed, top, nav));
+  const wrap = h('section', { class: 'feed-wrap' }, feed, top, nav);
+  wrap.addEventListener('click', () => { if (S.autoMuted) unmuteAfterGesture(); }, true);
+  root.replaceChildren(wrap);
   feed.append(end);
   S.els = { feed, end };
 
@@ -222,6 +289,8 @@ export function renderFeed(root, ctx) {
   S.keyHandler = (e) => {
     if (!document.body.contains(feed) || document.querySelector('dialog[open]')) return;
     if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.target && e.target.closest && e.target.closest('.feed-desire-pop')) return;
+    if (S.autoMuted) unmuteAfterGesture();
     if (['ArrowDown', 'PageDown', 'j'].includes(e.key)) { e.preventDefault(); go(1); }
     else if (['ArrowUp', 'PageUp', 'k'].includes(e.key)) { e.preventDefault(); go(-1); }
     else if (e.key === 'm') toggleSound();
@@ -307,7 +376,11 @@ function appendPage(it) {
   if (r.year) meta.push(String(r.year));
   if (r.genres && r.genres.length) meta.push(r.genres.slice(0, 3).join(', '));
   const scoreBits = [];
-  if (r.rawgRating) scoreBits.push(h('span', { class: 'feed-score' }, h('span', { class: 'feed-star', html: ICONS.star }), String(r.rawgRating.toFixed(1)).replace('.', ',')));
+  if (r.rawgRating) {
+    const val = String(r.rawgRating.toFixed(1)).replace('.', ',');
+    scoreBits.push(h('span', { class: 'feed-score', title: `Средняя оценка игроков на сайте RAWG: ${val} из 5${r.ratingsCount ? ` (оценок: ${r.ratingsCount})` : ''}` },
+      h('span', { class: 'feed-star', html: ICONS.star }), val, h('span', { class: 'feed-score-src' }, 'у игроков RAWG')));
+  }
   if (r.metacritic) scoreBits.push(h('span', { class: 'feed-mc', title: 'Metacritic' }, `Metacritic ${r.metacritic}`));
   const features = labelsOf(r).filter((l) => !(r.genres || []).some((gn) => gn.toLowerCase() === l.toLowerCase())).slice(0, 4);
 
@@ -335,18 +408,34 @@ function appendPage(it) {
 function paintDetails(it) {
   if (!it.page) return;
   const desc = it.page.querySelector('.feed-desc');
-  if (!it.about) {
+  if (it.detailsState !== 'done') {
     desc.replaceChildren(...(it.detailsState === 'loading' ? [h('span', { class: 'feed-desc-cap' }, 'Загружаю описание…')] : []));
     return;
   }
-  const text = it.about.description;
-  if (!text) { desc.replaceChildren(); return; }
-  const p = h('p', { class: 'feed-desc-text', lang: 'en' }, text);
-  const more = h('button', { type: 'button', class: 'feed-more', onclick: () => {
-    const open = desc.classList.toggle('open');
-    more.textContent = open ? 'Свернуть' : 'Ещё';
-  } }, 'Ещё');
-  desc.replaceChildren(...[h('div', { class: 'feed-desc-cap' }, 'Описание с RAWG (на английском)'), p, text.length > 180 ? more : null].filter(Boolean));
+  const more = (len) => {
+    if (len <= 200) return null;
+    const b = h('button', { type: 'button', class: 'feed-more', onclick: () => {
+      const open = desc.classList.toggle('open');
+      b.textContent = open ? 'Свернуть' : 'Ещё';
+    } }, 'Ещё');
+    return b;
+  };
+  if (it.ru) {
+    desc.replaceChildren(...[
+      h('p', { class: 'feed-desc-text' }, it.ru.text),
+      more(it.ru.text.length),
+      h('div', { class: 'feed-desc-src' }, 'Описание: ', it.ru.link ? h('a', { href: it.ru.link, target: '_blank', rel: 'noopener' }, it.ru.source) : it.ru.source),
+    ].filter(Boolean));
+    return;
+  }
+  const en = it.about && it.about.description;
+  if (!en) { desc.replaceChildren(); return; }
+  const text = sentences(en, 3, 420);
+  desc.replaceChildren(...[
+    h('div', { class: 'feed-desc-cap' }, 'Описания на русском не нашлось — вот английское с RAWG'),
+    h('p', { class: 'feed-desc-text', lang: 'en' }, text),
+    more(text.length),
+  ].filter(Boolean));
 }
 
 function actionBtn(icon, label, onclick, extra = {}) {
@@ -358,14 +447,16 @@ function paintActions(it) {
   if (!it.page) return;
   const box = it.page.querySelector('.feed-actions');
   const r = it.r;
-  const hasVideo = it.movies && it.movies.length;
+  const vid = it.page.querySelector('video');
+  const hasVideo = !!vid || (it.sources && it.srcIdx < it.sources.length);
+  const muted = vid ? vid.muted : S.muted;
   box.replaceChildren(...[
     it.inList === 'wishlist'
       ? actionBtn(ICONS.heartFill, 'В вишлисте', () => showDesire(it), { class: 'feed-act on' })
       : actionBtn(ICONS.heart, 'Хочу', () => wish(it)),
     actionBtn(ICONS.close, 'Не моё', () => skip(it)),
     actionBtn(ICONS.check, 'Играл', () => played(it)),
-    hasVideo ? actionBtn(S.muted ? ICONS.mute : ICONS.volume, S.muted ? 'Звук' : 'Тише', () => toggleSound(), { class: 'feed-act sound' }) : null,
+    hasVideo ? actionBtn(muted ? ICONS.mute : ICONS.volume, muted ? 'Звук' : 'Тише', () => toggleSound(), { class: 'feed-act sound' }) : null,
     h('a', { class: 'feed-act', href: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${r.title} trailer`)}`, target: '_blank', rel: 'noopener', title: 'Трейлеры на YouTube' },
       h('span', { class: 'feed-act-ic', html: ICONS.youtube }), h('span', { class: 'feed-act-label' }, 'YouTube')),
     r.rawgSlug ? h('a', { class: 'feed-act rawg', href: rawg.rawgPage(r.rawgSlug), target: '_blank', rel: 'noopener', title: 'Страница игры на RAWG' },
@@ -434,15 +525,80 @@ function skip(it) {
 
 async function played(it) {
   const id = await S.ctx.onPlayed(it.r);
-  removeItem(it);
-  toast(`«${it.r.title}» — в библиотеке как «Играл»`, { label: 'Оценить', run: () => S.ctx.onOpen(id) });
+  nudge(it.r, 0.02);
+  ratePrompt(it, id);
 }
 
-function toggleSound() {
-  S.muted = !S.muted;
+// Сразу после «Играл» — оценка и как закончилось
+function ratePrompt(it, id) {
+  const pop = it.page.querySelector('.feed-desire-pop');
+  let rating = 0;
+  let status = 'played';
+  const statuses = [['completed', 'Прошёл'], ['played', 'Играл'], ['dropped', 'Бросил']];
+  const seg = h('div', { class: 'seg feed-rate-seg', role: 'radiogroup', 'aria-label': 'Чем закончилось' });
+  const paintSeg = () => [...seg.children].forEach((b) => {
+    const on = b.dataset.v === status;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  for (const [k, l] of statuses) seg.append(h('button', { type: 'button', role: 'radio', 'data-v': k, onclick: () => { status = k; paintSeg(); } }, l));
+  paintSeg();
+  const finish = (saved) => {
+    pop.hidden = true;
+    removeItem(it);
+    const label = { completed: 'Прошёл', played: 'Играл', dropped: 'Бросил' }[status];
+    if (saved) toast(`«${it.r.title}» — ${label}${rating ? `, ${String(rating / 2).replace('.', ',')}/5` : ''}`, { label: 'Открыть', run: () => S.ctx.onOpen(id) });
+    else toast(`«${it.r.title}» — в библиотеке как «Играл»`, { label: 'Оценить', run: () => S.ctx.onOpen(id) });
+  };
+  pop.replaceChildren(
+    h('div', { class: 'feed-desire-title' }, `Как вам «${it.r.title}»?`),
+    seg,
+    h('div', { class: 'feed-rate-stars' }, S.ctx.starInput(0, (v) => { rating = v; })),
+    h('div', { class: 'feed-pop-btns' },
+      h('button', { type: 'button', class: 'btn ghost small', onclick: () => finish(false) }, 'Потом'),
+      h('button', { type: 'button', class: 'btn primary small', onclick: async () => {
+        await S.ctx.onRate(id, { status, rating });
+        finish(true);
+      } }, 'Сохранить')));
+  pop.hidden = false;
+}
+
+function toggleSound(on) {
+  const cur = S.items[S.active];
+  const v0 = cur && cur.page && cur.page.querySelector('video');
+  const nowMuted = v0 ? v0.muted : S.muted;
+  S.muted = on === undefined ? !nowMuted : !on;
+  S.autoMuted = false;
+  if (!S.muted) S.unmutedAt = Date.now();
+  prefs.sound = !S.muted;
+  savePrefs();
   for (const v of document.querySelectorAll('.feed video')) v.muted = S.muted;
+  if (v0 && v0.paused) v0.play().catch(() => {});
+  for (const it of S.items) { if (it.page && it.page.querySelector('video')) { paintActions(it); paintUnmute(it); } }
+}
+
+function unmuteAfterGesture() {
+  S.autoMuted = false;
+  if (S.muted) return;
+  S.unmutedAt = Date.now();
+  for (const v of document.querySelectorAll('.feed video')) v.muted = false;
   const it = S.items[S.active];
-  if (it) paintActions(it);
+  const v = it && it.page && it.page.querySelector('video');
+  if (v && v.paused) v.play().catch(() => {});
+  for (const x of S.items) if (x.page && x.page.querySelector('video')) { paintActions(x); paintUnmute(x); }
+}
+
+// Подсказка поверх трейлера: звук выключен — нажмите, чтобы включить
+function paintUnmute(it) {
+  if (!it.page) return;
+  const v = it.page.querySelector('video');
+  let pill = it.page.querySelector('.feed-unmute');
+  if (!v || !v.muted) { if (pill) pill.remove(); return; }
+  if (!pill) {
+    pill = h('button', { type: 'button', class: 'feed-unmute', onclick: (e) => { e.stopPropagation(); toggleSound(true); } },
+      h('span', { class: 'ic', html: ICONS.mute }), 'Включить звук');
+    it.page.querySelector('.feed-media').after(pill);
+  }
 }
 
 // ---------- Видео и скриншоты ----------
@@ -463,19 +619,16 @@ function startMedia(it) {
   page.dataset.playing = '1';
   const media = page.querySelector('.feed-media');
   clearInterval(S.slideTimer);
-  if (it.movies && it.movies.length && !it.videoFailed) {
+  if (it.sources && it.srcIdx < it.sources.length) {
     let v = media.querySelector('video');
     if (!v) {
-      v = h('video', { class: 'feed-video', playsinline: '', loop: '', preload: 'auto', poster: it.movies[0].preview || '' });
-      v.muted = S.muted;
-      v.src = it.movies[0].src;
-      v.addEventListener('error', () => { it.videoFailed = true; v.remove(); paintActions(it); startMedia(it); });
+      v = h('video', { class: 'feed-video', playsinline: '', loop: '', preload: 'auto' });
       media.append(v);
+      media.onclick = () => { if (Date.now() - S.unmutedAt > 500) toggleSound(); };
+      attachSource(it, v);
       paintActions(it);
     }
-    v.muted = S.muted;
-    const p = v.play();
-    if (p && p.catch) p.catch(() => { /* браузер не дал запустить — покажется первый кадр */ });
+    playVideo(it, v);
     return;
   }
   const shots = [...media.querySelectorAll('.feed-shot')];
@@ -491,13 +644,68 @@ function startMedia(it) {
   }
 }
 
+// Ставим видео: mp4, иначе webm, иначе поток HLS (через hls.js, если браузер сам не умеет)
+async function attachSource(it, v) {
+  const src = it.sources[it.srcIdx];
+  if (!src) return;
+  if (v._hls) { v._hls.destroy(); v._hls = null; }
+  if (src.poster) v.poster = src.poster;
+  const next = () => {
+    if (!v.isConnected) return;
+    it.srcIdx++;
+    if (it.srcIdx < it.sources.length) { attachSource(it, v).then(() => playVideo(it, v)); return; }
+    v.remove();
+    paintActions(it);
+    paintUnmute(it);
+    if (S.items[S.active] === it) startMedia(it);
+  };
+  v.onerror = next;
+  if (src.kind === 'hls' && !v.canPlayType('application/vnd.apple.mpegurl')) {
+    try {
+      await loadScript('./vendor/hls.light.min.js');
+      if (!window.Hls || !window.Hls.isSupported()) { next(); return; }
+      const hls = new window.Hls({ capLevelToPlayerSize: true, maxBufferLength: 20 });
+      hls.on(window.Hls.Events.ERROR, (_e, d) => { if (d && d.fatal) next(); });
+      hls.loadSource(src.url);
+      hls.attachMedia(v);
+      v._hls = hls;
+    } catch { next(); }
+    return;
+  }
+  if (src.kind === 'webm' && !v.canPlayType('video/webm')) { next(); return; }
+  v.src = src.url;
+}
+
+function playVideo(it, v) {
+  v.muted = S.muted;
+  const p = v.play();
+  if (p && p.catch) {
+    p.catch((err) => {
+      // Браузер не даёт включить звук, пока человек ни разу не нажал на страницу:
+      // играем без звука, а первое же нажатие включит его
+      if (err && err.name === 'NotAllowedError' && !v.muted) {
+        v.muted = true;
+        S.autoMuted = true;
+        paintUnmute(it);
+        paintActions(it);
+        v.play().catch(() => {});
+      }
+    });
+  }
+  paintUnmute(it);
+}
+
 function stopMedia(it, unload = false) {
   if (!it.page) return;
   delete it.page.dataset.playing;
   const v = it.page.querySelector('video');
   if (v) {
     v.pause();
-    if (unload) { v.removeAttribute('src'); v.load(); v.remove(); }
+    if (unload) {
+      if (v._hls) { v._hls.destroy(); v._hls = null; }
+      v.removeAttribute('src'); v.load(); v.remove();
+      it.srcIdx = 0;
+    }
   }
 }
 

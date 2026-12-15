@@ -14,7 +14,7 @@ import {
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -774,6 +774,13 @@ function renderFeedView(root) {
       return g.id;
     },
     onOpen: (id) => { const g = store.games.get(id); if (g) openEditor(g); },
+    onRate: async (id, patch) => {
+      const g = store.games.get(id);
+      if (g) await persist({ ...g, ...patch });
+    },
+    starInput,
+    // Описание на русском и трейлеры из Steam — через функцию game-info в Supabase
+    steamInfo: sync.configured ? (appid) => sync.callFunction('game-info', { appid }) : null,
   });
 }
 

@@ -389,10 +389,10 @@ dialog[open] { animation: pop .18s ease-out; }
 .feed-link { display: none; }
 body[data-view="feed"] main { max-width: none; padding: 0; }
 body[data-view="feed"] .foot { display: none; }
-.feed-wrap { position: relative; height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top)); background: #07080b; overflow: hidden; }
+.feed-wrap { position: relative; height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top)); background: #07080b; overflow: hidden; overflow: clip; }
 .feed { height: 100%; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; overflow-anchor: none; scrollbar-width: none; outline: none; }
 .feed::-webkit-scrollbar { display: none; }
-.feed-page { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; color: #fff; }
+.feed-page { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; overflow: hidden; overflow: clip; color: #fff; }
 .feed-bg { position: absolute; inset: -60px; background-size: cover; background-position: center; filter: blur(34px) brightness(.42) saturate(1.25); }
 .feed-media { position: absolute; inset: 0; }
 .feed-shot, .feed-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -409,11 +409,23 @@ body[data-view="feed"] .foot { display: none; }
 .feed-score { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #fff; }
 .feed-star { display: inline-flex; }
 .feed-star svg { width: 15px; height: 15px; fill: var(--star); }
+.feed-score-src { font-weight: 400; color: rgba(255,255,255,.7); margin-left: 2px; }
+.feed-media { cursor: pointer; }
+.feed-unmute { position: absolute; z-index: 4; left: 50%; top: 18px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px;
+  height: 38px; padding: 0 16px; border: 0; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font: inherit; font-size: 14px; font-weight: 600;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); cursor: pointer; }
+.feed-unmute:hover { background: rgba(0,0,0,.75); }
 .feed-mc { font-size: 12px; padding: 1px 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.42); }
 .feed-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .feed-tag { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,.15); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .feed-desc { margin-top: 12px; font-size: 14px; line-height: 1.5; color: rgba(255,255,255,.9); }
 .feed-desc-cap { font-size: 11.5px; color: rgba(255,255,255,.55); margin-bottom: 3px; }
+.feed-desc-src { font-size: 11.5px; color: rgba(255,255,255,.55); margin-top: 4px; }
+.feed-desc-src a { color: rgba(255,255,255,.75); }
+.feed-rate-seg { justify-content: center; margin-bottom: 14px; }
+.feed-rate-stars { display: flex; justify-content: center; }
+.feed-rate-stars .stars-input { justify-content: center; flex-wrap: wrap; }
+.feed-pop-btns { display: flex; justify-content: center; gap: 10px; margin-top: 16px; }
 .feed-desc-text { margin: 0; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .feed-desc.open .feed-desc-text { display: block; max-height: 34vh; overflow-y: auto; }
 .feed-more { background: none; border: 0; padding: 4px 0 0; color: #fff; font: inherit; font-weight: 600; font-size: 13.5px; cursor: pointer; }
@@ -421,12 +433,12 @@ body[data-view="feed"] .foot { display: none; }
 .feed-act { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: none; border: 0; color: #fff; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .feed-act:hover { text-decoration: none; }
 .feed-act-ic { width: 50px; height: 50px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  background: rgba(255,255,255,.16); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: background .15s, transform .12s; }
+  background: rgba(10,12,18,.5); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: background .15s, transform .12s; }
 .feed-act-ic svg { width: 24px; height: 24px; }
-.feed-act:hover .feed-act-ic { background: rgba(255,255,255,.28); }
+.feed-act:hover .feed-act-ic { background: rgba(10,12,18,.72); }
 .feed-act:active .feed-act-ic { transform: scale(.9); }
 .feed-act.on .feed-act-ic { background: var(--accent); }
-.feed-act-label { text-shadow: 0 1px 4px rgba(0,0,0,.7); }
+.feed-act-label { text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.6); }
 .feed-desire-pop { position: absolute; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(400px, calc(100% - 32px));
   padding: 20px; border-radius: 18px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); text-align: center; }
 .feed-desire-pop[hidden] { display: none; }
@@ -436,13 +448,13 @@ body[data-view="feed"] .foot { display: none; }
 .feed-top { position: absolute; z-index: 5; top: 16px; left: 28px; right: 22px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; color: #fff; }
 .feed-top-title { font-weight: 700; font-size: 17px; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
 .feed-top-btn, .feed-nav-btn { pointer-events: auto; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; cursor: pointer;
-  background: rgba(255,255,255,.16); color: #fff; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  background: rgba(10,12,18,.5); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); color: #fff; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .feed-top-btn { width: 38px; height: 38px; }
 .feed-top-btn svg { width: 19px; height: 19px; }
 .feed-nav { position: absolute; z-index: 5; right: 22px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 10px; }
 .feed-nav-btn { width: 46px; height: 46px; }
 .feed-nav-btn svg { width: 22px; height: 22px; }
-.feed-top-btn:hover, .feed-nav-btn:hover { background: rgba(255,255,255,.28); }
+.feed-top-btn:hover, .feed-nav-btn:hover { background: rgba(10,12,18,.72); }
 .feed-end { display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text); }
 .feed-end-box { max-width: 440px; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .feed-end-box p { margin: 0; color: var(--text-2); }

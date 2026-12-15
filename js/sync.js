@@ -115,6 +115,14 @@ export const sync = {
     if (error) { this.profilesMissing = /profiles|42P01|PGRST205/.test(`${error.code} ${error.message}`); console.warn('profile save', error); }
   },
 
+  // Вызов функции на сервере Supabase (например, game-info — описание и трейлеры из Steam)
+  async callFunction(name, body) {
+    if (!client) throw new Error('not configured');
+    const { data, error } = await client.functions.invoke(name, { body });
+    if (error) throw error;
+    return data;
+  },
+
   async signOut() {
     if (!client) return;
     // Перед выходом отправляем последние изменения
