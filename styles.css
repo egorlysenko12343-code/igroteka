@@ -752,7 +752,7 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
 .award-more summary { cursor: pointer; color: var(--text-2); }
 .award-more ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .steam-score { display: block; padding: 10px 12px; border-radius: 12px; text-decoration: none; color: inherit; background: var(--surface-2); border: 1px solid var(--border); }
-.steam-score:hover { border-color: var(--text-3); }
+.steam-score:hover { border-color: var(--text-3); text-decoration: none; }
 .steam-score-main { font-size: 14px; }
 .steam-score-main b { font-size: 18px; margin-right: 2px; }
 .steam-score.good .steam-score-main { color: #2f84c4; }
@@ -776,3 +776,48 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
 .feed-steam.good b { color: #8fd0ff; }
 .feed-steam.mixed b { color: #f3d27a; }
 .feed-steam.bad b { color: #ff9a85; }
+
+/* Лента: трейлер с YouTube (игры не из Steam) */
+/* Пока плеер не заиграл, под ним видны скриншоты — если YouTube не откроется, они и останутся */
+.feed-yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .5s; }
+.feed-yt.on { opacity: 1; }
+.feed-yt-shield { position: absolute; inset: 0; z-index: 2; cursor: pointer; }
+
+/* ----- Карточка игры: об игре, скриншоты, оценки критиков и игроков ----- */
+.editor-about { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 4px; }
+.editor-about[hidden] { display: none; }
+.about-dev { font-size: 14px; }
+.about-desc { font-size: 14px; line-height: 1.45; color: var(--text-2); }
+.about-desc p { margin: 0 0 6px; }
+.about-desc p:last-child { margin-bottom: 0; }
+.about-desc.clamp { max-height: calc(1.45em * 4); overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.about-more { align-self: flex-start; font-size: 13px; }
+.editor-shots[hidden] { display: none; }
+.shots-strip { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; margin: 0 -2px; scrollbar-width: thin; }
+.shot { flex: none; width: 210px; aspect-ratio: 16 / 9; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; scroll-snap-align: start; }
+.shot img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+.shot:hover img { transform: scale(1.04); }
+.shot.skeleton { cursor: default; background: linear-gradient(90deg, var(--surface-2) 30%, var(--border) 50%, var(--surface-2) 70%) 0 0 / 300% 100%; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { to { background-position: -150% 0; } }
+dialog.shot-viewer { max-width: 100vw; max-height: 100dvh; width: 100vw; height: 100dvh; margin: 0; background: rgba(5, 6, 10, .94); color: #fff; display: grid; place-items: center; }
+dialog.shot-viewer[open] { animation: fade .15s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+dialog.shot-viewer:focus { outline: none; }
+dialog.shot-viewer::backdrop { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.shot-full { max-width: min(94vw, 1600px); max-height: 86dvh; object-fit: contain; border-radius: 8px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.shot-count { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; font-size: 13px; opacity: .75; }
+.shot-viewer .icon-btn { position: absolute; color: #fff; background: rgba(255,255,255,.12); width: 44px; height: 44px; border-radius: 999px; }
+.shot-viewer .icon-btn:hover { background: rgba(255,255,255,.22); }
+.shot-nav.prev { left: 16px; top: 50%; transform: translateY(-50%); }
+.shot-nav.next { right: 16px; top: 50%; transform: translateY(-50%); }
+.shot-close { top: 16px; right: 16px; }
+.score-card.tone-good .steam-score-main { color: #2f9a5c; }
+.score-card.tone-mixed .steam-score-main { color: #b08a2e; }
+.score-card.tone-bad .steam-score-main { color: #c2492e; }
+.bl-star { display: inline-block; width: 15px; height: 15px; color: #f2b01e; vertical-align: -2px; margin-right: 3px; }
+.bl-star svg { width: 100%; height: 100%; fill: currentColor; }
+@media (max-width: 760px) {
+  .shot { width: 72%; }
+  .shot-nav { display: none; }
+}
+[data-nav="feed"][hidden] { display: none !important; }

@@ -12,13 +12,14 @@ import { renderFeed, leaveFeed, feedDataChanged } from './feed.js';
 import { favTop, topCandidates, placeInTop, TOP_SIZE } from './favorites.js';
 import { findSame } from './match.js';
 import * as steamSync from './steam.js';
-import { refreshArt, reviewTone, countText } from './art.js';
+import { refreshArt, reviewTone, countText, igdbItems } from './art.js';
+import * as about from './about.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.15.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -88,7 +89,11 @@ mqLight.addEventListener('change', applyTheme);
 
 // ---------- Состояние экранов ----------
 
-const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', feed: 'Для вас', stats: 'Статистика', settings: 'Настройки' };
+// Лента «Для вас» пока выключена: код остаётся, вернём, когда доработаем.
+// Включить у себя для проверки: localStorage['igroteka.feedOn'] = '1'
+const FEED_ON = (() => { try { return localStorage.getItem('igroteka.feedOn') === '1'; } catch { return false; } })();
+if (FEED_ON) document.querySelectorAll('[data-nav="feed"]').forEach((a) => { a.hidden = false; });
+const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', ...(FEED_ON ? { feed: 'Для вас' } : {}), stats: 'Статистика', settings: 'Настройки' };
 const ui = {
   library: { q: '', status: 'all', sort: 'updated', platform: '', genre: '', release: '' },
   backlog: { q: '', status: 'all', sort: 'added', platform: '', genre: '', release: '' },
@@ -561,10 +566,11 @@ function openEditor(game, { isNew = false } = {}) {
   const dialog = $('#modal');
   const draft = JSON.parse(JSON.stringify(game));
   const startStatus = game.status;
-  editorCtx = { draft, refreshCover: () => {}, refreshLinks: () => {}, refreshExtra: () => {} };
+  editorCtx = { draft, refreshCover: () => {}, refreshLinks: () => {}, refreshExtra: () => {}, refreshAbout: () => {}, refreshShots: () => {} };
   let confirmDelete = false;
   let steamAsked = false;
   let artAsked = false;
+  const load = { scores: false, shots: false, scoresAsked: false, shotsAsked: false };
 
   const rerender = () => {
     const scroll = $('.sheet-body', dialog)?.scrollTop || 0;
@@ -588,8 +594,39 @@ function openEditor(game, { isNew = false } = {}) {
     editorCtx.refreshLinks();
     // Слева под обложкой: главная награда и оценка игроков в Steam
     const extraBox = h('div', { class: 'editor-extra' });
-    editorCtx.refreshExtra = () => paintExtra(extraBox, draft);
+    editorCtx.refreshExtra = () => paintExtra(extraBox, draft, load);
     editorCtx.refreshExtra();
+    // Под названием: разработчик и короткое описание с Backloggd
+    const aboutBox = h('div', { class: 'editor-about' });
+    editorCtx.refreshAbout = () => paintAbout(aboutBox, draft, load);
+    editorCtx.refreshAbout();
+    // Скриншоты игры
+    const shotsBox = h('div', { class: 'field editor-shots' });
+    editorCtx.refreshShots = () => paintShots(shotsBox, draft, load, dialog);
+    editorCtx.refreshShots();
+    const mine = () => editorCtx && editorCtx.draft === draft;
+    if (!isNew && !load.scoresAsked && about.needScores(draft)) {
+      load.scoresAsked = true;
+      load.scores = true;
+      editorCtx.refreshExtra(); editorCtx.refreshAbout();
+      about.loadScores(draft).then((sc) => {
+        load.scores = false;
+        if (!mine()) return;
+        if (sc) { draft.scores = sc; draft.scoresAt = store.games.get(draft.id)?.scoresAt || Date.now(); }
+        editorCtx.refreshExtra(); editorCtx.refreshAbout();
+      });
+    }
+    if (!isNew && !load.shotsAsked && about.needShots(draft)) {
+      load.shotsAsked = true;
+      load.shots = true;
+      editorCtx.refreshShots();
+      about.loadShots(draft, cfg.rawgKey).then((list) => {
+        load.shots = false;
+        if (!mine()) return;
+        if (list) { draft.shots = list; draft.shotsAt = store.games.get(draft.id)?.shotsAt || Date.now(); }
+        editorCtx.refreshShots();
+      });
+    }
     if (!isNew && draft.steamAppId && (!draft.artAt || !draft.awardsAt) && !artAsked) {
       artAsked = true;
       refreshArt({ ids: [draft.id] }).then(() => {
@@ -661,6 +698,7 @@ function openEditor(game, { isNew = false } = {}) {
         draft.year || (draft.genres || []).length
           ? h('div', { class: 'editor-facts' }, [draft.year, (draft.genres || []).join(', ')].filter(Boolean).join(' · '))
           : null,
+        aboutBox,
         !draft.rawgId && cfg.rawgKey
           ? h('button', { type: 'button', class: 'link-btn', onclick: () => linkRawg(draft, rerender) }, h('span', { class: 'ic', html: ICONS.search }), 'Найти в базе RAWG и подтянуть обложку, год и жанры')
           : null,
@@ -671,8 +709,7 @@ function openEditor(game, { isNew = false } = {}) {
         h('label', { class: 'check' },
           h('input', { type: 'checkbox', checked: !!draft.favorite, onchange: (e) => { draft.favorite = e.target.checked; } }),
           h('span', { class: 'check-heart', html: ICONS.heartFill }), 'В избранном'),
-        field('Отзыв', h('textarea', { class: 'input', rows: '4', placeholder: 'Что понравилось, что нет', oninput: (e) => { draft.review = e.target.value; } }, draft.review || '')),
-        field('Заметки', h('textarea', { class: 'input', rows: '3', placeholder: 'Где остановился, советы, что не забыть', oninput: (e) => { draft.notes = e.target.value; } }, draft.notes || ''))),
+        shotsBox),
       extraBox);
 
     const save = async () => {
@@ -720,7 +757,7 @@ function field(label, ...control) {
 }
 
 // Главная награда игры и оценка игроков в Steam (левая колонка карточки игры)
-function paintExtra(box, g) {
+function paintExtra(box, g, load = {}) {
   const parts = [];
   const aw = g.awards || [];
   const yearOf = (a) => (a.y ? `, ${a.y}` : '');
@@ -745,12 +782,106 @@ function paintExtra(box, g) {
     },
     h('div', { class: 'extra-cap' }, 'Отзывы в Steam'),
     h('div', { class: 'steam-score-main' }, r.percent != null ? h('b', {}, `${r.percent}%`) : null, r.label ? ` ${r.label}` : ''),
-    h('div', { class: 'steam-score-count' }, `${countText(r.count)} ${plural(r.count, ['отзыв', 'отзыва', 'отзывов'])}`)));
+    h('div', { class: 'steam-score-count' }, countWords(r.count, ['отзыв', 'отзыва', 'отзывов']))));
   } else if (g.steamAppId && (!g.artAt || !g.awardsAt)) {
     parts.push(h('div', { class: 'muted small extra-wait' }, 'Загружаю награды и оценку в Steam…'));
   }
+  // Оценки критиков (OpenCritic) и игроков Backloggd
+  const sc = g.scores || {};
+  const card = (cls, href, title, cap, main, sub) => h('a', { class: `steam-score score-card ${cls}`, href, target: '_blank', rel: 'noopener', title },
+    h('div', { class: 'extra-cap' }, cap), h('div', { class: 'steam-score-main' }, main), sub ? h('div', { class: 'steam-score-count' }, sub) : null);
+  if (sc.oc && sc.oc.score != null) {
+    const oc = sc.oc;
+    parts.push(card(`tone-${about.ocTone(oc)}`, oc.url, 'Оценки критиков на OpenCritic', 'Критики · OpenCritic',
+      [h('b', {}, String(oc.score)), oc.tier ? ` ${about.tierRu(oc.tier)}` : ''],
+      [oc.pct != null ? `${oc.pct}% советуют` : '', oc.count ? `${oc.count} ${plural(oc.count, ['рецензия', 'рецензии', 'рецензий'])}` : ''].filter(Boolean).join(' · ')));
+  }
+  if (sc.bl && sc.bl.rating != null) {
+    const bl = sc.bl;
+    parts.push(card(`tone-${about.blTone(bl)}`, about.blPage(bl), 'Оценки игроков на Backloggd', 'Игроки · Backloggd',
+      [h('span', { class: 'bl-star', html: ICONS.star }), h('b', {}, String(bl.rating.toFixed(1)).replace('.', ',')), ' из 5'],
+      bl.count ? countWords(bl.count, ['оценка', 'оценки', 'оценок']) : ''));
+  }
+  if (load.scores && !sc.oc && !sc.bl) parts.push(h('div', { class: 'muted small extra-wait' }, 'Загружаю оценки Backloggd и OpenCritic…'));
+  else if (about.scoresProblem() === 'old' && !g.scoresAt) {
+    parts.push(h('div', { class: 'muted small extra-wait' }, 'Оценки Backloggd и OpenCritic появятся, когда обновите функцию game-info в Supabase.'));
+  }
   box.replaceChildren(...parts);
   box.hidden = !parts.length;
+}
+
+// «12 тыс. отзывов», но «1 отзыв» и «23 отзыва»
+const countWords = (n, forms) => `${countText(n)} ${n >= 1000 ? forms[2] : plural(n, forms)}`;
+
+// Разработчик и короткое описание с Backloggd (описание там на английском)
+function paintAbout(box, g, load = {}) {
+  const dev = about.developerOf(g);
+  const bl = g.scores && g.scores.bl;
+  const desc = bl && bl.desc ? bl.desc : '';
+  const parts = [];
+  if (dev) parts.push(h('div', { class: 'about-dev' }, h('span', { class: 'muted' }, 'Разработчик: '), dev));
+  if (desc) {
+    const text = h('div', { class: 'about-desc clamp', lang: 'en' }, desc.split(/\n{2,}/).map((p) => h('p', {}, p)));
+    parts.push(text);
+    if (desc.length > 260) {
+      const more = h('button', { type: 'button', class: 'link-btn about-more', onclick: () => {
+        const open = text.classList.toggle('clamp');
+        more.textContent = open ? 'Показать полностью' : 'Свернуть';
+      } }, 'Показать полностью');
+      parts.push(more);
+    }
+  } else if (load.scores) {
+    parts.push(h('div', { class: 'muted small' }, 'Загружаю описание…'));
+  }
+  box.replaceChildren(...parts);
+  box.hidden = !parts.length;
+}
+
+// Полоса скриншотов; нажатие открывает картинку на весь экран
+const thumbOf = (u) => (u.includes('media.rawg.io') ? rawg.sized(u, 640) : u.replace(/\.1920x1080\.jpg/, '.600x338.jpg'));
+function paintShots(box, g, load, dialog) {
+  const list = about.knownShots(g);
+  if (!list.length) {
+    box.replaceChildren(...(load.shots ? [h('span', { class: 'field-label' }, 'Скриншоты'), h('div', { class: 'shots-strip' }, [0, 1, 2].map(() => h('div', { class: 'shot skeleton' })))] : []));
+    box.hidden = !load.shots;
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren(
+    h('span', { class: 'field-label' }, `Скриншоты · ${list.length}`),
+    h('div', { class: 'shots-strip' }, list.map((u, i) => h('button', {
+      type: 'button', class: 'shot', 'aria-label': `Скриншот ${i + 1} из ${list.length}`,
+      onclick: () => openShots(dialog, list, i),
+    }, h('img', { src: thumbOf(u), alt: '', loading: 'lazy', decoding: 'async', onerror: (e) => { e.target.closest('.shot').remove(); } })))));
+}
+
+function openShots(_parent, list, start) {
+  // Отдельное окно поверх карточки: Esc и «назад» закрывают только его
+  let i = start;
+  const img = h('img', { class: 'shot-full', alt: '' });
+  const count = h('div', { class: 'shot-count' });
+  const show = () => { img.src = list[i]; count.textContent = `${i + 1} / ${list.length}`; };
+  const go = (d) => { i = (i + d + list.length) % list.length; show(); };
+  let x0 = null;
+  const box = h('dialog', {
+    class: 'shot-viewer', 'aria-label': 'Скриншоты', tabindex: '-1',
+    onclick: (e) => { if (e.target === box || e.target === img) box.close(); },
+    onkeydown: (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
+    },
+    ontouchstart: (e) => { x0 = e.touches[0].clientX; },
+    ontouchend: (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1); },
+    onclose: () => box.remove(),
+  },
+  img, count,
+  list.length > 1 ? h('button', { type: 'button', class: 'icon-btn shot-nav prev', 'aria-label': 'Предыдущий', onclick: (e) => { e.stopPropagation(); go(-1); }, html: ICONS.left }) : null,
+  list.length > 1 ? h('button', { type: 'button', class: 'icon-btn shot-nav next', 'aria-label': 'Следующий', onclick: (e) => { e.stopPropagation(); go(1); }, html: ICONS.right }) : null,
+  h('button', { type: 'button', class: 'icon-btn shot-close', 'aria-label': 'Закрыть', onclick: (e) => { e.stopPropagation(); box.close(); }, html: ICONS.close }));
+  show();
+  document.body.append(box);
+  box.showModal();
+  box.focus(); // без рамки фокуса на первой кнопке; стрелки и Esc работают сразу
 }
 
 function sheetHead(title, dialog) {
@@ -1047,6 +1178,13 @@ function renderFeedView(root) {
       if (!sync.configured) return null;
       return sync.callFunction('game-info', { appid });
     },
+    // Трейлер для игр, которых нет в Steam (Nintendo и др.) — из IGDB, ролик с YouTube
+    igdbInfo: async ({ title, year }) => {
+      if (syncReady) await Promise.race([syncReady, new Promise((r) => setTimeout(r, 6000))]);
+      if (!sync.configured) return null;
+      const m = await igdbItems([{ key: 'x', title, year }]);
+      return m.x || null;
+    },
   });
 }
 
@@ -1066,7 +1204,7 @@ function renderSettings(root) {
       installSection(),
       themeSection(),
       h('section', { class: 'panel', id: 'data-section' }),
-      h('p', { class: 'muted small about' }, `Игротека ${VERSION}. Данные об играх и картинки — `, h('a', { href: 'https://rawg.io', target: '_blank', rel: 'noopener' }, 'RAWG.io'), '. Вертикальные обложки — из Steam, если игра там есть.'))].filter(Boolean));
+      h('p', { class: 'muted small about' }, `Игротека ${VERSION}. Данные об играх и картинки — `, h('a', { href: 'https://rawg.io', target: '_blank', rel: 'noopener' }, 'RAWG.io'), '. Вертикальные обложки — из Steam и ', h('a', { href: 'https://www.igdb.com', target: '_blank', rel: 'noopener' }, 'IGDB'), ', трейлеры — из Steam и YouTube.'))].filter(Boolean));
   refreshMeSection();
   refreshSyncSection();
   refreshSteamSection();
@@ -1557,7 +1695,9 @@ function exportCsv() {
     ['Оценка из 5', (g) => (g.rating ? ratingText(g.rating) : '')], ['Платформа', (g) => g.platform || ''],
     ['Год выхода', (g) => g.year || ''], ['Начал', (g) => g.startedAt || ''], ['Закончил', (g) => g.finishedAt || ''],
     ['Избранное', (g) => (g.favorite ? 'да' : '')],
-    ['Жанры', (g) => (g.genres || []).join(', ')], ['Отзыв', (g) => g.review || ''], ['Заметки', (g) => g.notes || ''],
+    ['Жанры', (g) => (g.genres || []).join(', ')],
+    ...(store.visible().some((g) => g.review) ? [['Отзыв', (g) => g.review || '']] : []),
+    ...(store.visible().some((g) => g.notes) ? [['Заметки', (g) => g.notes || '']] : []),
   ];
   const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
   const rows = [cols.map(([n]) => q(n)).join(';'), ...store.visible().sort(byTitle).map((g) => cols.map(([, fn]) => q(fn(g))).join(';'))];

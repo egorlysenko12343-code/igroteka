@@ -201,6 +201,12 @@ async function ensureDetails(it) {
     m.hls && { kind: 'hls', url: m.hls, poster: m.poster },
   ].filter(Boolean));
   it.srcIdx = 0;
+  // Нет трейлера ни в Steam, ни в RAWG (игры Nintendo и т. п.) — берём ролик с YouTube из базы IGDB
+  it.youtube = [];
+  if (!it.sources.length && S.ctx.igdbInfo) {
+    const ig = await S.ctx.igdbInfo({ title: r.title, year: r.year }).catch(() => null);
+    it.youtube = ((ig && ig.videos) || []).map((v) => v.id).filter(Boolean);
+  }
   it.detailsState = 'done';
   paintDetails(it);
   paintActions(it);
@@ -476,8 +482,9 @@ function paintActions(it) {
   const box = it.page.querySelector('.feed-actions');
   const r = it.r;
   const vid = it.page.querySelector('video');
-  const hasVideo = !!vid || (it.sources && it.srcIdx < it.sources.length);
-  const muted = vid ? vid.muted : S.muted;
+  const hasVideo = !!vid || (it.sources && it.srcIdx < it.sources.length) || !!(it.youtube && it.youtube.length);
+  const yf = ytFrame(it);
+  const muted = vid ? vid.muted : yf ? ytMuted(yf) : S.muted;
   box.replaceChildren(...[
     it.inList === 'wishlist'
       ? actionBtn(ICONS.heartFill, 'В вишлисте', () => showDesire(it), { class: 'feed-act on' })
@@ -598,7 +605,8 @@ function ratePrompt(it, id) {
 function toggleSound(on) {
   const cur = S.items[S.active];
   const v0 = cur && cur.page && cur.page.querySelector('video');
-  const nowMuted = v0 ? v0.muted : S.muted;
+  const f0 = cur && ytFrame(cur);
+  const nowMuted = v0 ? v0.muted : f0 ? ytMuted(f0) : S.muted;
   S.muted = on === undefined ? !nowMuted : !on;
   S.autoMuted = false;
   if (!S.muted) S.unmutedAt = Date.now();
@@ -606,7 +614,9 @@ function toggleSound(on) {
   savePrefs();
   for (const v of document.querySelectorAll('.feed video')) v.muted = S.muted;
   if (v0 && v0.paused) v0.play().catch(() => {});
-  for (const it of S.items) { if (it.page && it.page.querySelector('video')) { paintActions(it); paintUnmute(it); } }
+  const f = cur && ytFrame(cur);
+  if (f) { ytCmd(f, S.muted ? 'mute' : 'unMute'); if (!S.muted) ytCmd(f, 'playVideo'); }
+  for (const it of S.items) { if (it.page && (it.page.querySelector('video') || ytFrame(it))) { paintActions(it); paintUnmute(it); } }
 }
 
 function unmuteAfterGesture() {
@@ -617,15 +627,19 @@ function unmuteAfterGesture() {
   const it = S.items[S.active];
   const v = it && it.page && it.page.querySelector('video');
   if (v && v.paused) v.play().catch(() => {});
-  for (const x of S.items) if (x.page && x.page.querySelector('video')) { paintActions(x); paintUnmute(x); }
+  const f = it && ytFrame(it);
+  if (f) ytCmd(f, 'unMute');
+  for (const x of S.items) if (x.page && (x.page.querySelector('video') || ytFrame(x))) { paintActions(x); paintUnmute(x); }
 }
 
 // Подсказка поверх трейлера: звук выключен — нажмите, чтобы включить
 function paintUnmute(it) {
   if (!it.page) return;
   const v = it.page.querySelector('video');
+  const yt = ytFrame(it);
+  const muted = v ? v.muted : yt ? ytMuted(yt) : false;
   let pill = it.page.querySelector('.feed-unmute');
-  if (!v || !v.muted) { if (pill) pill.remove(); return; }
+  if (!muted) { if (pill) pill.remove(); return; }
   if (!pill) {
     pill = h('button', { type: 'button', class: 'feed-unmute', onclick: (e) => { e.stopPropagation(); toggleSound(true); } },
       h('span', { class: 'ic', html: ICONS.mute }), 'Включить звук');
@@ -661,6 +675,10 @@ function startMedia(it) {
       paintActions(it);
     }
     playVideo(it, v);
+    return;
+  }
+  if (it.youtube && it.youtube.length) {
+    startYoutube(it, media);
     return;
   }
   const shots = [...media.querySelectorAll('.feed-shot')];
@@ -739,8 +757,95 @@ function playVideo(it, v) {
   paintUnmute(it);
 }
 
+// ---------- Трейлер с YouTube (когда в Steam его нет) ----------
+
+const ytFrame = (it) => it.page && it.page.querySelector('iframe.feed-yt');
+// Звук в чужом плеере браузер разрешает, только если человек уже нажимал на страницу
+const canUnmute = () => !S.autoMuted && (!navigator.userActivation || navigator.userActivation.hasBeenActive);
+function ytCmd(f, func) {
+  if (!f) return;
+  if (func === 'mute') f.dataset.muted = '1';
+  if (func === 'unMute') f.dataset.muted = '0';
+  if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*');
+}
+// Плеер YouTube стартует без звука; что сейчас со звуком — помним сами
+const ytMuted = (f) => !f || f.dataset.muted !== '0';
+
+// Плеер YouTube сообщает о себе через postMessage: заиграл — показываем, ошибка (ролик нельзя встроить) — следующий
+let ytListening = false;
+function listenYoutube() {
+  if (ytListening) return;
+  ytListening = true;
+  addEventListener('message', (e) => {
+    let host = '';
+    try { host = new URL(e.origin).hostname; } catch { return; }
+    if (!/youtube(-nocookie)?\.com$/.test(host)) return;
+    let d;
+    try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+    const it = S.items.find((x) => { const f = ytFrame(x); return f && f.contentWindow === e.source; });
+    if (!it || !d) return;
+    const f = ytFrame(it);
+    const state = d.event === 'onStateChange' ? d.info : d.event === 'infoDelivery' && d.info ? d.info.playerState : undefined;
+    if (state === 1) f.classList.add('on');
+    if (d.event === 'onError') {
+      // Этот ролик встраивать нельзя — пробуем следующий, а если их нет — остаются скриншоты
+      it.youtube.shift();
+      stopYoutube(it, true);
+      if (S.items[S.active] === it) startMedia(it);
+      else paintActions(it);
+    }
+  });
+}
+
+function startYoutube(it, media) {
+  listenYoutube();
+  let f = ytFrame(it);
+  if (f) {
+    ytCmd(f, 'playVideo');
+    ytCmd(f, S.muted || !canUnmute() ? 'mute' : 'unMute');
+    paintUnmute(it);
+    return;
+  }
+  const id = it.youtube[0];
+  // Без звука запуск разрешён всегда; звук включаем командой, если человек уже нажимал на страницу
+  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&mute=1&controls=0&playsinline=1&loop=1&playlist=${encodeURIComponent(id)}&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
+  f = h('iframe', { class: 'feed-yt', 'data-muted': '1', src, title: `Трейлер: ${it.r.title}`, allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: '', referrerpolicy: 'strict-origin-when-cross-origin', loading: 'eager' });
+  f.addEventListener('load', () => {
+    // Просим плеер присылать события; ему нужна секунда, чтобы начать слушать команды
+    f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: `yt${it.r.rawgId}`, channel: 'widget' }), '*');
+    for (const ms of [300, 1200]) setTimeout(() => {
+      ytCmd(f, 'playVideo');
+      if (!S.muted && canUnmute()) ytCmd(f, 'unMute');
+      paintActions(it);
+      paintUnmute(it);
+    }, ms);
+    // Если плеер молчит, но загрузился — всё равно показываем через пару секунд
+    setTimeout(() => { if (f.isConnected) f.classList.add('on'); }, 3500);
+  });
+  // Прозрачный слой поверх плеера: нажатие включает и выключает звук, а свайп листает ленту
+  const shield = h('div', { class: 'feed-yt-shield', onclick: () => { if (Date.now() - S.unmutedAt > 500) toggleSound(); } });
+  media.append(f, shield);
+  media.classList.add('has-yt');
+  paintActions(it);
+  paintUnmute(it);
+}
+
+function stopYoutube(it, unload) {
+  const f = ytFrame(it);
+  if (!f) return;
+  if (unload) {
+    f.remove();
+    const sh = it.page.querySelector('.feed-yt-shield');
+    if (sh) sh.remove();
+    it.page.querySelector('.feed-media').classList.remove('has-yt');
+  } else {
+    ytCmd(f, 'pauseVideo');
+  }
+}
+
 function stopMedia(it, unload = false) {
   if (!it.page) return;
+  stopYoutube(it, unload);
   delete it.page.dataset.playing;
   const v = it.page.querySelector('video');
   if (v) {

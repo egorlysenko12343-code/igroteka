@@ -30,6 +30,33 @@ export async function steamItems(appids) {
   return out;
 }
 
+// ---------- IGDB (база, на которой работает Backloggd): обложки и трейлеры для игр не из Steam ----------
+
+let igdbDown = false; // ключа Twitch нет или функция старая — в этот запуск не пробуем
+
+// items — [{ key, title, year }]; вернёт { key: { name, cover, videos: [{ id, name }] } }
+export async function igdbItems(items) {
+  const out = {};
+  if (igdbDown || !sync.configured || !items.length) return out;
+  for (let i = 0; i < items.length; i += 10) {
+    let res;
+    try {
+      res = await sync.callFunction('game-info', { action: 'igdb', items: items.slice(i, i + 10) });
+    } catch (e) {
+      igdbDown = true;
+      break;
+    }
+    if (res && res.error) {
+      if (res.error === 'NO_IGDB' || res.error === 'BAD_IGDB') igdbDown = true;
+      else console.warn('igdb', res);
+      break;
+    }
+    Object.assign(out, (res && res.items) || {});
+  }
+  return out;
+}
+export const igdbAvailable = () => !igdbDown;
+
 // ---------- Награды из Викиданных (по номеру игры в Steam) ----------
 
 // Чем выше число, тем престижнее. Сначала главные «игры года» крупных премий,
@@ -286,7 +313,7 @@ function diff(a, b) {
   return out;
 }
 
-async function savePatches(list) {
+export async function savePatches(list) {
   const recs = [];
   for (const [id, patch] of list) {
     if (!patch || !Object.keys(patch).length) continue;
@@ -351,9 +378,27 @@ export async function refreshArt({ ids = null, onProgress = () => {} } = {}) {
       changed += await savePatches(part.map((g) => [g.id, { awards: byTitle[g.id] || [], awardsAt: now }]));
     }
 
-    // Игры не из Steam: обложка из Википедии, если сейчас там обрезанный скриншот
-    const others = list.filter((g) => !g.steamAppId && g.steamAppId !== undefined && !g.coverManual && !g.wikiTried && isPoorCover(g.cover));
-    const manual = list.filter((g) => !g.rawgId && !g.steamAppId && !g.coverManual && !g.wikiTried && isPoorCover(g.cover) && g.rawgTried);
+    // Игры не из Steam: обложка из IGDB (как на Backloggd), а если её нет — из Википедии
+    const notOnSteam = (g) => !g.steamAppId && (g.steamAppId === '' || (!g.rawgId && g.rawgTried));
+    const fromWiki = (url) => !!url && url.includes('wikimedia.org');
+    const forIgdb = list.filter((g) => notOnSteam(g) && !g.coverManual && !g.igdbTried && (isPoorCover(g.cover) || fromWiki(g.cover)));
+    for (let i = 0; i < forIgdb.length && !igdbDown && sync.configured; i += 10) {
+      const part = forIgdb.slice(i, i + 10);
+      const found = await igdbItems(part.map((g) => ({ key: g.id, title: g.title, year: g.year })));
+      if (igdbDown) break;
+      changed += await savePatches(part.map((g) => {
+        const it = found[g.id];
+        const patch = { igdbTried: true };
+        if (it && it.cover) {
+          patch.cover = it.cover;
+          patch.coverAlt = g.cover && !g.cover.startsWith('data:') ? g.cover : '';
+          patch.images = [...new Set([it.cover, ...(g.images || [])])];
+        }
+        return [g.id, patch];
+      }));
+    }
+    const others = list.filter((g) => notOnSteam(g) && !g.coverManual && !g.wikiTried && isPoorCover(store.games.get(g.id) ? store.games.get(g.id).cover : g.cover));
+    const manual = [];
     // Сохраняем пачками, чтобы экран не перерисовывался после каждой игры
     let batch = [];
     const flush = async () => { if (batch.length) { const b = batch; batch = []; changed += await savePatches(b); } };

@@ -109,6 +109,12 @@ export function sized(url, w = 420) {
   return url.replace('media.rawg.io/media/', `media.rawg.io/media/resize/${w}/-/`);
 }
 
+// Скриншоты игры (полный размер; уменьшенные копии — через sized)
+export async function screenshots(key, rawgId, signal) {
+  const j = await get(`/games/${rawgId}/screenshots`, key, { page_size: '12' }, signal);
+  return (j.results || []).filter((x) => !x.is_deleted).map((x) => x.image).filter(Boolean);
+}
+
 export const rawgPage = (slug) => `https://rawg.io/games/${encodeURIComponent(slug)}`;
 
 // ----- Для ленты рекомендаций -----
