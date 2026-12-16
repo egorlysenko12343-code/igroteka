@@ -42,6 +42,7 @@ function normalize(x) {
     rawgSlug: x.slug,
     title: x.name,
     year: x.released ? Number(x.released.slice(0, 4)) : null,
+    released: x.released || '',
     image,
     shots: (x.short_screenshots || []).map((s) => s.image).filter((u) => u && u !== image).slice(0, 6),
     platforms: (x.platforms || []).map((p) => p.platform && p.platform.name).filter(Boolean),
@@ -68,6 +69,7 @@ export async function gameDetails(key, rawgId, signal) {
     rawgPlaytime: x.playtime || null,
     genres: (x.genres || []).map((g) => genreRu(g.name)),
     year: x.released ? Number(x.released.slice(0, 4)) : null,
+    released: x.released || '',
   };
 }
 

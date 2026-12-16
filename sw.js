@@ -1,6 +1,6 @@
 // Service worker: позволяет установить приложение и открывать его без интернета.
 // Когда выкладываете новую версию файлов, увеличьте номер ниже.
-const VERSION = 'gametrack-v20';
+const VERSION = 'gametrack-v21';
 
 const SHELL = [
   './',
@@ -32,7 +32,8 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' — мимо кэша браузера: GitHub Pages разрешает браузеру 10 минут держать старые файлы
+  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -50,8 +51,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // no-cache: каждый раз спрашиваем сервер, не изменился ли файл (если нет — он отвечает коротким «не изменился»).
+  // Без этого после обновления на GitHub ещё 10 минут показывалась старая версия.
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();

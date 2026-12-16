@@ -19,7 +19,7 @@ import {
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.16.0';
+const VERSION = '1.16.2';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -109,6 +109,7 @@ const currentView = () => {
 };
 
 const byTitle = (a, b) => a.title.localeCompare(b.title, 'en');
+const releaseKey = (g) => g.released || (g.year ? `${g.year}-00` : '');
 const SORTS = [
   ['desire', 'Most wanted first'],
   ['updated', 'Recently updated'],
@@ -116,7 +117,7 @@ const SORTS = [
   ['finished', 'By completion date'],
   ['rating', 'By rating'],
   ['title', 'By title'],
-  ['year', 'By release year'],
+  ['year', 'By release date'],
 ];
 const SORTERS = {
   desire: (a, b) => (b.desire || 0) - (a.desire || 0) || (b.createdAt || 0) - (a.createdAt || 0),
@@ -125,7 +126,8 @@ const SORTERS = {
   finished: (a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || '') || byTitle(a, b),
   rating: (a, b) => (b.rating || 0) - (a.rating || 0) || byTitle(a, b),
   title: byTitle,
-  year: (a, b) => (b.year || 0) - (a.year || 0) || byTitle(a, b),
+  // Сначала новые; если известен только год — после игр с точной датой того же года, без даты — в конце
+  year: (a, b) => releaseKey(b).localeCompare(releaseKey(a)) || byTitle(a, b),
 };
 
 const COMMON_PLATFORMS = ['PC', 'PlayStation 5', 'PlayStation 4', 'Xbox Series S/X', 'Xbox One', 'Nintendo Switch', 'Nintendo Switch 2', 'Steam Deck', 'iOS', 'Android', 'macOS'];
@@ -393,7 +395,7 @@ function fromRawg(r, status) {
   const fav = favouritePlatform();
   const platform = r.platforms.length === 1 ? r.platforms[0] : (r.platforms.includes(fav) ? fav : '');
   return newGame({
-    title: r.title, status, platform, platforms: r.platforms, genres: r.genres, year: r.year,
+    title: r.title, status, platform, platforms: r.platforms, genres: r.genres, year: r.year, released: r.released || '',
     cover: r.image, images: [r.image, ...r.shots].filter(Boolean), rawgId: r.rawgId, rawgSlug: r.rawgSlug,
     tags: r.tags, rawgPlaytime: r.rawgPlaytime,
   });
@@ -535,6 +537,41 @@ async function enrichSteam(draft) {
 // Для игр, добавленных раньше, номер в Steam узнаём потихоньку в фоне
 const steamFill = { running: false, failedAt: 0 };
 const needsSteamId = (g) => g.rawgId && g.steamAppId === undefined;
+
+// Точная дата выхода (для сортировки) — у игр, добавленных до 1.16.2, был только год
+const relFill = { running: false, failedAt: 0 };
+async function fillReleaseDates() {
+  const key = cfg.rawgKey;
+  if (!key || relFill.running || Date.now() - relFill.failedAt < 10 * 60 * 1000) return;
+  const todo = store.visible().filter((g) => g.rawgId && g.released === undefined).map((g) => g.id);
+  if (!todo.length) return;
+  relFill.running = true;
+  let found = [];
+  const flush = async () => {
+    if (!found.length) return;
+    const recs = found.map(([id, released, year]) => {
+      const g = store.games.get(id);
+      return g && !g.deleted && g.released === undefined ? { ...g, released, year: g.year || year } : null;
+    }).filter(Boolean);
+    found = [];
+    if (recs.length) { await store.saveMany(recs); sync.schedule(); }
+  };
+  try {
+    for (const id of todo) {
+      const g = store.games.get(id);
+      if (!g || g.deleted || g.released !== undefined) continue;
+      let d;
+      try { d = await rawg.gameDetails(key, g.rawgId); } catch (e) {
+        if (e.status === 404) d = { released: '', year: null }; else throw e;
+      }
+      found.push([id, d.released || '', d.year]);
+      if (found.length >= 10) await flush();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  } catch { relFill.failedAt = Date.now(); }
+  await flush();
+  relFill.running = false;
+}
 
 async function fillSteamIds() {
   const key = cfg.rawgKey;
@@ -973,6 +1010,7 @@ function linkRawg(draft, rerender) {
       draft.rawgSlug = r.rawgSlug;
       delete draft.steamAppId;
       if (!draft.year) draft.year = r.year;
+      if (!draft.released) draft.released = r.released || '';
       if (!(draft.genres || []).length) draft.genres = r.genres;
       draft.platforms = r.platforms;
       draft.tags = r.tags;
@@ -1760,7 +1798,7 @@ async function runDetails() {
     const recs = b.map((g) => {
       const cur = store.games.get(g.id);
       if (!cur || cur.deleted) return null;
-      const keep = ['tags', 'developers', 'rawgPlaytime', 'genres', 'year', 'detailsAt', 'rawgId', 'rawgSlug', 'platforms', 'images', 'cover', 'rawgTried'];
+      const keep = ['tags', 'developers', 'rawgPlaytime', 'genres', 'year', 'released', 'detailsAt', 'rawgId', 'rawgSlug', 'platforms', 'images', 'cover', 'rawgTried'];
       const patch = Object.fromEntries(keep.filter((k) => k in g).map((k) => [k, g[k]]));
       if (cur.coverManual) { delete patch.cover; delete patch.images; }
       return { ...cur, ...patch, updatedAt: Date.now(), dirty: true };
@@ -1778,6 +1816,7 @@ async function runDetails() {
           tags: d.tags, developers: d.developers, rawgPlaytime: d.rawgPlaytime,
           genres: g.genres && g.genres.length ? g.genres : d.genres,
           year: g.year || d.year,
+          released: g.released || d.released,
           detailsAt: Date.now(),
         });
       } else {
@@ -1787,7 +1826,7 @@ async function runDetails() {
         const cur = store.games.get(id);
         batch.push(found ? {
           ...cur, rawgId: found.rawgId, rawgSlug: found.rawgSlug, tags: found.tags, rawgPlaytime: found.rawgPlaytime,
-          genres: cur.genres && cur.genres.length ? cur.genres : found.genres, year: cur.year || found.year,
+          genres: cur.genres && cur.genres.length ? cur.genres : found.genres, year: cur.year || found.year, released: cur.released || found.released,
           platforms: found.platforms, images: [...new Set([...(cur.images || []), found.image, ...found.shots].filter(Boolean))],
           cover: cur.cover || found.image, rawgTried: true,
         } : { ...cur, rawgTried: true });
@@ -1890,6 +1929,7 @@ async function init() {
     if (sync.state === 'idle') {
       migrateToEnglish().catch(() => {}); // записи с других устройств со старой версией
       fillSteamIds();
+      fillReleaseDates();
       if (!steamFill.running) refreshArt().catch((e) => console.warn('art', e));
       if (sync.user && sync.pulledFor === sync.user.id) autoSteam();
     }
@@ -1905,6 +1945,7 @@ async function init() {
   updateSyncButton();
   renderMeButton();
   setTimeout(fillSteamIds, 3000);
+  setTimeout(fillReleaseDates, 5000);
 
   // Приложение для Android: сюда ведут ссылки из писем (подтверждение почты, сброс пароля)
   if (isNativeApp && window.Capacitor.Plugins.App) {
