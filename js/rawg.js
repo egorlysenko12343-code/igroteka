@@ -79,17 +79,23 @@ export async function checkKey(key) {
   return true;
 }
 
-// Номер игры в Steam (если она там есть) — оттуда берём вертикальную обложку
-export async function steamAppId(key, rawgId) {
-  try {
-    const j = await get(`/games/${rawgId}/stores`, key);
-    for (const s of j.results || []) {
-      const m = /store\.steampowered\.com\/app\/(\d+)/.exec(s.url || '');
-      if (m) return m[1];
-    }
-  } catch { /* не страшно */ }
-  return null;
+// Номер игры в Steam (если она там есть) — для ссылки на магазин и вертикальной обложки.
+// findSteamAppId: '' — игры в Steam нет; ошибка сети — исключение (проверим в другой раз).
+export async function findSteamAppId(key, rawgId) {
+  const j = await get(`/games/${rawgId}/stores`, key);
+  for (const s of j.results || []) {
+    const m = /store\.steampowered\.com\/app\/(\d+)/.exec(s.url || '');
+    if (m) return m[1];
+  }
+  return '';
 }
+
+export async function steamAppId(key, rawgId) {
+  try { return (await findSteamAppId(key, rawgId)) || null; } catch { return null; }
+}
+
+export const steamPage = (appId) => `https://store.steampowered.com/app/${appId}/`;
+export const steamSearch = (title) => `https://store.steampowered.com/search/?term=${encodeURIComponent(title || '')}`;
 
 export const steamPosters = (appId) => [
   `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`,

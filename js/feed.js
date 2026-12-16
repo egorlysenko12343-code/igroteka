@@ -172,7 +172,7 @@ async function ensureDetails(it) {
   const [about, rawgMovies, appId] = await Promise.all([
     rawg.aboutGame(key, r.rawgId).catch(() => null),
     rawg.trailers(key, r.rawgId).catch(() => []),
-    S.ctx.steamInfo ? rawg.steamAppId(key, r.rawgId).catch(() => null) : Promise.resolve(null),
+    rawg.steamAppId(key, r.rawgId),
   ]);
   let steam = null;
   if (appId && S.ctx.steamInfo) steam = await S.ctx.steamInfo(appId).catch(() => null);
@@ -198,6 +198,7 @@ async function ensureDetails(it) {
   it.srcIdx = 0;
   it.detailsState = 'done';
   paintDetails(it);
+  paintActions(it);
   if (S.items[S.active] === it) startMedia(it);
 }
 
@@ -459,8 +460,12 @@ function paintActions(it) {
     hasVideo ? actionBtn(muted ? ICONS.mute : ICONS.volume, muted ? 'Звук' : 'Тише', () => toggleSound(), { class: 'feed-act sound' }) : null,
     h('a', { class: 'feed-act', href: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${r.title} trailer`)}`, target: '_blank', rel: 'noopener', title: 'Трейлеры на YouTube' },
       h('span', { class: 'feed-act-ic', html: ICONS.youtube }), h('span', { class: 'feed-act-label' }, 'YouTube')),
-    r.rawgSlug ? h('a', { class: 'feed-act rawg', href: rawg.rawgPage(r.rawgSlug), target: '_blank', rel: 'noopener', title: 'Страница игры на RAWG' },
-      h('span', { class: 'feed-act-ic', html: ICONS.external }), h('span', { class: 'feed-act-label' }, 'RAWG')) : null].filter(Boolean));
+    // Есть в Steam — ссылка на магазин, иначе на страницу RAWG
+    it.appId
+      ? h('a', { class: 'feed-act steam', href: rawg.steamPage(it.appId), target: '_blank', rel: 'noopener', title: 'Страница игры в Steam' },
+        h('span', { class: 'feed-act-ic', html: ICONS.external }), h('span', { class: 'feed-act-label' }, 'Steam'))
+      : r.rawgSlug ? h('a', { class: 'feed-act rawg', href: rawg.rawgPage(r.rawgSlug), target: '_blank', rel: 'noopener', title: 'Страница игры на RAWG' },
+        h('span', { class: 'feed-act-ic', html: ICONS.external }), h('span', { class: 'feed-act-label' }, 'RAWG')) : null].filter(Boolean));
 }
 
 // ---------- Действия ----------

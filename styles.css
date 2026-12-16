@@ -220,7 +220,18 @@ main {
 /* ---------- Сетка обложек ---------- */
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 22px 18px; }
-.card { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; container-type: inline-size; }
+/* Ссылка на Steam — в правом нижнем углу обложки (обложка 3:4 во всю ширину карточки) */
+.card-steam {
+  position: absolute; right: 7px; top: calc(100cqw * 4 / 3 - 7px); transform: translateY(-100%);
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; color: #fff; text-decoration: none;
+  background: rgba(12, 14, 20, .78); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  opacity: .9; transition: opacity .15s, background .15s;
+}
+.card-steam .ic { width: 11px; height: 11px; }
+.card:has(.card-steam) .ph { padding-bottom: 36px; } /* название на заглушке не прячется под ссылкой */
+.card-steam:hover, .card-steam:focus-visible { opacity: 1; background: #1b2838; }
 .card-hit {
   display: flex; flex-direction: column; gap: 7px; padding: 0; border: 0; background: none; text-align: left; color: inherit; min-width: 0;
 }
@@ -313,7 +324,10 @@ dialog[open] { animation: pop .18s ease-out; }
 
 .editor { display: grid; grid-template-columns: 220px 1fr; gap: 24px; }
 .editor-cover { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.editor-links { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.editor-links:empty { display: none; }
 .editor-cover .ext { display: inline-flex; align-items: center; gap: 5px; align-self: center; }
+.editor-cover .ext.steam-link { color: var(--text); font-weight: 600; }
 .editor-cover .ext .ic { width: 13px; height: 13px; }
 .cover.big { box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .editor-fields { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -675,6 +689,8 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
   .editor-cover .cover.big { width: 120px; flex: none; }
   .editor-cover { flex-wrap: wrap; }
   .editor-cover .ext { align-self: flex-end; }
+  .editor-links { align-items: flex-start; align-self: flex-end; }
+  .editor-links .ext { align-self: auto; }
   .row2 { gap: 10px; }
   .star, .star svg { width: 40px; height: 40px; }
 

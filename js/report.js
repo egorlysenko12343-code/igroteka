@@ -93,16 +93,6 @@ export async function buildModel(list, me) {
   }
 
   // Графики
-  const byYear = new Map();
-  for (const g of completed) if (finYear(g)) byYear.set(finYear(g), (byYear.get(finYear(g)) || 0) + 1);
-  if (byYear.size) {
-    const ys = [...byYear.keys()];
-    const to = Math.max(...ys);
-    const from = Math.max(Math.min(...ys), to - 14);
-    const data = [];
-    for (let y = from; y <= to; y++) data.push([to - from + 1 > 8 ? `’${String(y).slice(2)}` : String(y), byYear.get(y) || 0]);
-    model.charts.push({ title: 'Пройдено по годам', ...columnChart(data) });
-  }
   const genre = tally(completed, (g) => g.genres || []);
   if (genre.length) model.charts.push({ title: 'Жанры пройденных игр', ...barChart(top(genre, 8)) });
   const plat = tally(completed, (g) => [g.platform || 'Не указана']);

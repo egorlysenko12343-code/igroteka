@@ -15,7 +15,7 @@ import {
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -87,10 +87,9 @@ mqLight.addEventListener('change', applyTheme);
 
 const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', feed: 'Для вас', stats: 'Статистика', settings: 'Настройки' };
 const ui = {
-  library: { q: '', status: 'all', sort: 'updated', platform: '', genre: '', release: '', year: '' },
+  library: { q: '', status: 'all', sort: 'updated', platform: '', genre: '', release: '' },
   backlog: { q: '', sort: 'added', platform: '', genre: '', release: '' },
   wishlist: { q: '', sort: 'desire', platform: '', genre: '', release: '' },
-  statsYear: '',
 };
 let listCtx = null;
 let editorCtx = null;
@@ -173,9 +172,6 @@ function renderList(root, view) {
   const platformSel = h('select', { class: 'select', 'aria-label': 'Платформа', onchange: (e) => { f.platform = e.target.value; updateList(); } });
   const genreSel = h('select', { class: 'select', 'aria-label': 'Жанр', onchange: (e) => { f.genre = e.target.value; updateList(); } });
   const releaseSel = h('select', { class: 'select', 'aria-label': 'Год выхода', onchange: (e) => { f.release = e.target.value; updateList(); } });
-  const yearSel = view === 'library'
-    ? h('select', { class: 'select', 'aria-label': 'Год прохождения', onchange: (e) => { f.year = e.target.value; updateList(); } })
-    : null;
   const chipsEl = view === 'library' ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Статус' }) : null;
   const countEl = h('div', { class: 'count' });
   const gridEl = h('div', { class: 'grid' });
@@ -183,10 +179,10 @@ function renderList(root, view) {
     h('div', { class: 'view-head' }, h('h1', {}, VIEWS[view]), countEl),
     h('div', { class: 'toolbar' },
       h('label', { class: 'search' }, h('span', { class: 'search-icon', html: ICONS.search }), search),
-      h('div', { class: 'toolbar-selects' }, sortSel, genreSel, releaseSel, platformSel, yearSel)),
+      h('div', { class: 'toolbar-selects' }, sortSel, genreSel, releaseSel, platformSel)),
     chipsEl,
     gridEl].filter(Boolean));
-  listCtx = { view, chipsEl, gridEl, countEl, platformSel, genreSel, releaseSel, yearSel };
+  listCtx = { view, chipsEl, gridEl, countEl, platformSel, genreSel, releaseSel };
   updateList();
 }
 
@@ -213,7 +209,7 @@ function fillReleaseSelect(sel, games, value) {
 
 function updateList() {
   if (!listCtx) return;
-  const { view, chipsEl, gridEl, countEl, platformSel, genreSel, releaseSel, yearSel } = listCtx;
+  const { view, chipsEl, gridEl, countEl, platformSel, genreSel, releaseSel } = listCtx;
   const f = ui[view];
   const all = store.visible().filter((g) => STATUSES[g.status] && STATUSES[g.status].group === view);
 
@@ -249,11 +245,6 @@ function updateList() {
 
   // Год выхода: по десятилетиям и по годам
   f.release = fillReleaseSelect(releaseSel, all, f.release);
-  if (yearSel) {
-    const years = [...new Set(all.map((g) => (g.finishedAt || '').slice(0, 4)).filter(Boolean))].sort().reverse();
-    f.year = fillSelect(yearSel, [['', 'Пройдены когда угодно'], ...years.map((y) => [y, `Пройдены в ${y}`])], f.year);
-    yearSel.hidden = years.length === 0;
-  }
 
   let list = all;
   if (view === 'library' && f.status !== 'all') {
@@ -266,7 +257,6 @@ function updateList() {
     const n = Number(f.release.slice(1));
     list = list.filter((g) => g.year && (f.release[0] === 'd' ? Math.floor(g.year / 10) * 10 === n : g.year === n));
   }
-  if (f.year) list = list.filter((g) => (g.finishedAt || '').startsWith(f.year));
   list.sort(SORTERS[f.sort] || SORTERS.updated);
 
   countEl.textContent = all.length ? `${list.length} ${plural(list.length, ['игра', 'игры', 'игр'])}` : '';
@@ -331,6 +321,7 @@ function card(g, view) {
       h('div', { class: 'card-meta' },
         view === 'wishlist' ? desireMini(g.desire) : g.rating ? h('span', { class: 'stars-mini' }, starsText(g.rating)) : null,
         meta.length ? h('span', { class: 'card-meta-text' }, meta.join(' · ')) : null)),
+    g.steamAppId ? h('a', { class: 'card-steam', href: rawg.steamPage(g.steamAppId), target: '_blank', rel: 'noopener', title: 'Открыть в Steam', 'aria-label': `«${g.title}» в Steam` }, 'Steam', h('span', { class: 'ic', html: ICONS.external })) : null,
     quick ? h('button', { type: 'button', class: 'card-quick', onclick: quick.run }, h('span', { class: 'ic', html: quick.icon }), quick.label) : null);
 }
 
@@ -460,32 +451,78 @@ function openSearch({ dialog, title, initial = '', onPick, onManual, linking = f
   if (initial) run();
 }
 
-// Вертикальная обложка из Steam, если игра там есть
+// Номер игры в Steam (для ссылки на магазин) и вертикальная обложка оттуда, если игра там есть
 async function enrichSteam(draft) {
   const key = cfg.rawgKey;
   if (!key || !draft.rawgId) return;
-  const appId = await rawg.steamAppId(key, draft.rawgId);
-  if (!appId) return;
-  for (const url of rawg.steamPosters(appId)) {
-    if (!(await probeImage(url))) continue;
-    const apply = (g) => {
-      const bg = (g.images || []).find((u) => u.includes('rawg.io')) || g.cover;
-      g.images = [url, ...(g.images || []).filter((u) => u !== url)];
-      if (!g.cover || g.cover === bg) { g.cover = url; g.coverAlt = bg; return true; }
-      return false;
-    };
-    if (editorCtx && editorCtx.draft.id === draft.id) {
-      apply(editorCtx.draft);
-      editorCtx.refreshCover();
+  let appId;
+  try { appId = await rawg.findSteamAppId(key, draft.rawgId); } catch { return; }
+  const inEditor = () => editorCtx && editorCtx.draft.id === draft.id && editorCtx.draft.rawgId === draft.rawgId;
+  if (inEditor()) { editorCtx.draft.steamAppId = appId; editorCtx.refreshLinks(); }
+  let poster = null;
+  if (appId) {
+    for (const url of rawg.steamPosters(appId)) {
+      if (await probeImage(url)) { poster = url; break; }
     }
-    const saved = store.games.get(draft.id);
-    if (saved && !saved.deleted && !(saved.images || []).includes(url)) {
-      const copy = { ...saved };
-      apply(copy);
-      await persist(copy);
-    }
-    return;
   }
+  const apply = (g) => {
+    const bg = (g.images || []).find((u) => u.includes('rawg.io')) || g.cover;
+    g.images = [poster, ...(g.images || []).filter((u) => u !== poster)];
+    if (!g.cover || g.cover === bg) { g.cover = poster; g.coverAlt = bg; }
+  };
+  if (poster && inEditor()) {
+    apply(editorCtx.draft);
+    editorCtx.refreshCover();
+  }
+  const saved = store.games.get(draft.id);
+  if (!saved || saved.deleted || saved.rawgId !== draft.rawgId) return;
+  const copy = { ...saved, steamAppId: appId };
+  const newPoster = poster && !(saved.images || []).includes(poster);
+  if (newPoster) apply(copy);
+  if (newPoster || saved.steamAppId !== appId) await persist(copy);
+}
+
+// Для игр, добавленных раньше, номер в Steam узнаём потихоньку в фоне
+const steamFill = { running: false, failedAt: 0 };
+const needsSteamId = (g) => g.rawgId && g.steamAppId === undefined;
+
+async function fillSteamIds() {
+  const key = cfg.rawgKey;
+  if (!key || steamFill.running || Date.now() - steamFill.failedAt < 10 * 60 * 1000) return;
+  const todo = store.visible().filter(needsSteamId).map((g) => g.id);
+  if (!todo.length) return;
+  steamFill.running = true;
+  let found = [];
+  const flush = async () => {
+    if (!found.length) return;
+    const recs = found.map(([id, appId, rawgId]) => store.games.get(id))
+      .map((g, i) => (g && !g.deleted && g.rawgId === found[i][2] && g.steamAppId === undefined ? { ...g, steamAppId: found[i][1] } : null))
+      .filter(Boolean);
+    found = [];
+    if (recs.length) { await store.saveMany(recs); sync.schedule(); }
+  };
+  try {
+    for (const id of todo) {
+      const g = store.games.get(id);
+      if (!g || g.deleted || !needsSteamId(g)) continue;
+      let appId;
+      try { appId = await rawg.findSteamAppId(key, g.rawgId); } catch (e) {
+        if (e.status === 404) appId = ''; else throw e; // игру убрали из RAWG — значит, и ссылки не будет
+      }
+      found.push([id, appId, g.rawgId]);
+      if (found.length >= 10) await flush();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  } catch { steamFill.failedAt = Date.now(); }
+  await flush();
+  steamFill.running = false;
+}
+
+// Ссылка на игру в Steam: страница магазина, а если номер неизвестен — поиск по названию
+function steamLink(g) {
+  if (g.steamAppId) return { href: rawg.steamPage(g.steamAppId), label: 'Страница в Steam' };
+  if (g.steamAppId === '' ) return null; // по данным RAWG, в Steam игры нет
+  return g.title ? { href: rawg.steamSearch(g.title), label: 'Найти в Steam' } : null;
 }
 
 // ----- Карточка игры (редактор) -----
@@ -494,8 +531,9 @@ function openEditor(game, { isNew = false } = {}) {
   const dialog = $('#modal');
   const draft = JSON.parse(JSON.stringify(game));
   const startStatus = game.status;
-  editorCtx = { draft, refreshCover: () => {} };
+  editorCtx = { draft, refreshCover: () => {}, refreshLinks: () => {} };
   let confirmDelete = false;
+  let steamAsked = false;
 
   const rerender = () => {
     const scroll = $('.sheet-body', dialog)?.scrollTop || 0;
@@ -507,6 +545,20 @@ function openEditor(game, { isNew = false } = {}) {
   function view() {
     const coverBox = h('div', { class: 'cover big' }, coverEl(draft, 640));
     editorCtx.refreshCover = () => coverBox.replaceChildren(coverEl(draft, 640));
+    const linksBox = h('div', { class: 'editor-links' });
+    const ext = (href, label, cls = '') => h('a', { class: `muted small ext ${cls}`.trim(), href, target: '_blank', rel: 'noopener' }, label, h('span', { class: 'ic', html: ICONS.external }));
+    editorCtx.refreshLinks = () => {
+      const st = steamLink(draft);
+      linksBox.replaceChildren(...[
+        st ? ext(st.href, st.label, 'steam-link') : null,
+        draft.rawgSlug ? ext(rawg.rawgPage(draft.rawgSlug), 'Страница на RAWG') : null,
+      ].filter(Boolean));
+    };
+    editorCtx.refreshLinks();
+    if (!isNew && needsSteamId(draft) && cfg.rawgKey && !steamAsked) {
+      steamAsked = true;
+      enrichSteam(draft);
+    }
 
     const title = h('input', {
       type: 'text', class: 'input', value: draft.title, required: true, 'aria-label': 'Название',
@@ -554,7 +606,7 @@ function openEditor(game, { isNew = false } = {}) {
         coverBox,
         h('button', { type: 'button', class: 'btn ghost small', onclick: () => openCoverPicker(draft, () => editorCtx.refreshCover()) },
           h('span', { class: 'ic', html: ICONS.image }), 'Сменить обложку'),
-        draft.rawgSlug ? h('a', { class: 'muted small ext', href: rawg.rawgPage(draft.rawgSlug), target: '_blank', rel: 'noopener' }, 'Страница на RAWG', h('span', { class: 'ic', html: ICONS.external })) : null),
+        linksBox),
       h('div', { class: 'editor-fields' },
         field('Название', title),
         // Год выхода и жанры берутся из базы RAWG, руками их не меняют
@@ -686,6 +738,7 @@ function linkRawg(draft, rerender) {
     onPick: (r) => {
       draft.rawgId = r.rawgId;
       draft.rawgSlug = r.rawgSlug;
+      delete draft.steamAppId;
       if (!draft.year) draft.year = r.year;
       if (!(draft.genres || []).length) draft.genres = r.genres;
       draft.platforms = r.platforms;
@@ -766,8 +819,6 @@ function renderStatsView(root) {
       onEnrich: () => runDetails(),
       onOpen: (id) => openEditor(store.games.get(id)),
     }),
-    year: ui.statsYear,
-    onYear: (y) => { ui.statsYear = y; renderStatsView(root); },
     onOpen: (id) => openEditor(store.games.get(id)),
     cover: coverEl,
     actions: store.visible().length ? reportButtons() : null,
@@ -1446,6 +1497,7 @@ async function init() {
     if (sync.notice) { toast(sync.notice); sync.notice = ''; }
     if (sync.recovery && currentView() !== 'settings') { location.hash = '#/settings'; toast('Задайте новый пароль'); }
     if (currentView() === 'settings') { refreshSyncSection(); refreshMeSection(); } else if (listCtx) updateList();
+    if (sync.state === 'idle') fillSteamIds();
   });
   addEventListener('hashchange', () => {
     $$('dialog[open]').forEach((d) => d.close());
@@ -1456,6 +1508,7 @@ async function init() {
   render();
   updateSyncButton();
   renderMeButton();
+  setTimeout(fillSteamIds, 3000);
 
   // Приложение для Android: сюда ведут ссылки из писем (подтверждение почты, сброс пароля)
   if (isNativeApp && window.Capacitor.Plugins.App) {

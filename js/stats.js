@@ -6,79 +6,39 @@ import { analyze, wishInfo } from './profile.js';
 import { faceSvg, DESIRE } from './desire.js';
 import { favTop, TOP_SIZE } from './favorites.js';
 
-const MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-const MONTHS_FULL = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
 const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
 
-const finYear = (g) => (g.finishedAt ? Number(g.finishedAt.slice(0, 4)) : null);
 
-export function renderStats(root, list, { year, onYear, onOpen, cover, profile, actions, favs }) {
+export function renderStats(root, list, { onOpen, cover, profile, actions, favs }) {
   const lib = list.filter((g) => STATUSES[g.status] && STATUSES[g.status].group === 'library');
-  const years = [...new Set(lib.map(finYear).filter(Boolean))].sort((a, b) => b - a);
-  if (year && !years.includes(Number(year))) year = '';
-
-  const head = h('div', { class: 'view-head' },
-    h('h1', {}, 'Статистика'),
-    years.length
-      ? h('select', { class: 'select', 'aria-label': 'Период', onchange: (e) => onYear(e.target.value) },
-          h('option', { value: '' }, 'За всё время'),
-          years.map((y) => h('option', { value: String(y), selected: String(y) === String(year) }, `${y} год`)))
-      : null);
+  const head = h('div', { class: 'view-head' }, h('h1', {}, 'Статистика'));
 
   if (!list.length) {
     root.replaceChildren(head, h('div', { class: 'empty' },
       h('div', { class: 'empty-title' }, 'Здесь появятся цифры'),
-      h('p', {}, 'Добавьте несколько игр — и тут будет видно, сколько вы прошли по годам, на каких платформах и как оцениваете игры.')));
+      h('p', {}, 'Добавьте несколько игр — и тут будет видно, сколько вы прошли, на каких платформах и как оцениваете игры.')));
     return;
   }
 
-  const period = year ? lib.filter((g) => finYear(g) === Number(year)) : lib;
+  const period = lib;
   const completed = period.filter((g) => g.status === 'completed');
   const rated = period.filter((g) => g.rating);
   const avg = rated.length ? rated.reduce((s, g) => s + g.rating, 0) / rated.length : 0;
   const count = (st) => list.filter((g) => g.status === st).length;
 
-  const started = year ? list.filter((g) => (g.startedAt || '').startsWith(String(year))).length : 0;
   const dropped = period.filter((g) => g.status === 'dropped').length;
   const tiles = h('div', { class: 'tiles' },
     h('div', { class: 'tile hero' },
       h('div', { class: 'tile-num' }, completed.length),
-      h('div', { class: 'tile-label' }, year ? `${plural(completed.length, ['игра пройдена', 'игры пройдено', 'игр пройдено'])} в ${year} году` : `${plural(completed.length, ['игра пройдена', 'игры пройдено', 'игр пройдено'])} всего`)),
-    year ? tile(started, plural(started, ['игру начал', 'игры начал', 'игр начал'])) : tile(count('playing'), 'играю сейчас'),
+      h('div', { class: 'tile-label' }, `${plural(completed.length, ['игра пройдена', 'игры пройдено', 'игр пройдено'])} всего`)),
+    tile(count('playing'), 'играю сейчас'),
     tile(dropped, plural(dropped, ['брошена', 'брошено', 'брошено'])),
-    tile(period.length, year ? plural(period.length, ['игра за год', 'игры за год', 'игр за год']) : plural(period.length, ['игра в библиотеке', 'игры в библиотеке', 'игр в библиотеке']), year ? null : '#/library'),
+    tile(period.length, plural(period.length, ['игра в библиотеке', 'игры в библиотеке', 'игр в библиотеке']), '#/library'),
     tile(avg ? (avg / 2).toFixed(1).replace('.', ',') : '—', avg ? 'средняя оценка из 5' : 'оценок пока нет'),
     tile(count('backlog'), 'в бэклоге', '#/backlog'),
     tile(count('wishlist'), 'в вишлисте', '#/wishlist'));
 
   const panels = [];
-
-  // Пройдено по годам (или по месяцам выбранного года)
-  if (!year) {
-    const byYear = new Map();
-    for (const g of lib) if (g.status === 'completed' && finYear(g)) byYear.set(finYear(g), (byYear.get(finYear(g)) || 0) + 1);
-    const noDate = lib.filter((g) => g.status === 'completed' && !g.finishedAt).length;
-    if (byYear.size) {
-      const ys = [...byYear.keys()];
-      const from = Math.max(Math.min(...ys), Math.max(...ys) - 14);
-      const to = Math.max(...ys);
-      const short = to - from + 1 > 8;
-      const data = [];
-      for (let y = from; y <= to; y++) {
-        const v = byYear.get(y) || 0;
-        data.push({ label: short ? `’${String(y).slice(2)}` : String(y), value: v, tip: `${y} год: ${games(v)}` });
-      }
-      panels.push(panel('Пройдено по годам', columns(data),
-        noDate ? h('p', { class: 'panel-note' }, `Ещё ${games(noDate)} без даты прохождения. Дата ставится сама, когда отмечаете игру из «Играю» пройденной.`) : null));
-    } else if (noDate) {
-      panels.push(panel('Пройдено по годам', h('p', { class: 'panel-note' }, 'График появится, когда вы отметите пройденной игру, в которую играете: дата прохождения ставится сама.')));
-    }
-  } else {
-    const byMonth = Array(12).fill(0);
-    for (const g of completed) byMonth[Number(g.finishedAt.slice(5, 7)) - 1]++;
-    panels.push(panel(`Пройдено в ${year} году по месяцам`,
-      columns(byMonth.map((v, i) => ({ label: MONTHS[i], value: v, tip: `В ${MONTHS_FULL[i]}: ${games(v)}` })))));
-  }
 
   // Платформы
   const plat = tally(completed, (g) => [g.platform || 'Не указана']);
@@ -100,7 +60,7 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
 
 
   // Любимые игры: топ-5 крупно, места расставляет сам человек
-  if (!year && favs) {
+  if (favs) {
     const ft = favTop(list);
     const editing = favs.editing;
     if (!ft.empty || editing) {
@@ -152,7 +112,7 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
   }
 
   // Вишлист
-  if (!year && count('wishlist')) {
+  if (count('wishlist')) {
     const r = analyze(list);
     const w = r.wish || wishInfo(list);
     const wishGames = list.filter((g) => g.status === 'wishlist');
@@ -185,7 +145,7 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
     const sel = head.querySelector('select');
     head.append(h('div', { class: 'head-right' }, sel, actions));
   }
-  root.replaceChildren(...[head, !year && profile ? profile : null, tiles, h('div', { class: 'panels' }, panels)].filter(Boolean));
+  root.replaceChildren(...[head, profile || null, tiles, h('div', { class: 'panels' }, panels)].filter(Boolean));
 }
 
 function tile(num, label, href) {
