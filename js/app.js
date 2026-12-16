@@ -12,12 +12,13 @@ import { renderFeed, leaveFeed, feedDataChanged } from './feed.js';
 import { favTop, topCandidates, placeInTop, TOP_SIZE } from './favorites.js';
 import { findSame } from './match.js';
 import * as steamSync from './steam.js';
+import { refreshArt, reviewTone, countText } from './art.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -95,6 +96,7 @@ const ui = {
 };
 let listCtx = null;
 let editorCtx = null;
+let syncReady = null; // подключение к Supabase при запуске
 
 const currentView = () => {
   const r = location.hash.replace(/^#\/?/, '');
@@ -484,7 +486,7 @@ async function enrichSteam(draft) {
   let appId;
   try { appId = await rawg.findSteamAppId(key, draft.rawgId); } catch { return; }
   const inEditor = () => editorCtx && editorCtx.draft.id === draft.id && editorCtx.draft.rawgId === draft.rawgId;
-  if (inEditor()) { editorCtx.draft.steamAppId = appId; editorCtx.refreshLinks(); }
+  if (inEditor()) { editorCtx.draft.steamAppId = appId; editorCtx.refreshLinks(); editorCtx.refreshExtra(); }
   let poster = null;
   if (appId) {
     for (const url of rawg.steamPosters(appId)) {
@@ -506,6 +508,7 @@ async function enrichSteam(draft) {
   const newPoster = poster && !(saved.images || []).includes(poster);
   if (newPoster) apply(copy);
   if (newPoster || saved.steamAppId !== appId) await persist(copy);
+  if (appId) refreshArt({ ids: [draft.id] }).catch(() => {});
 }
 
 // Для игр, добавленных раньше, номер в Steam узнаём потихоньку в фоне
@@ -542,6 +545,7 @@ async function fillSteamIds() {
   } catch { steamFill.failedAt = Date.now(); }
   await flush();
   steamFill.running = false;
+  refreshArt().catch((e) => console.warn('art', e));
 }
 
 // Ссылка на игру в Steam: страница магазина, а если номер неизвестен — поиск по названию
@@ -557,9 +561,10 @@ function openEditor(game, { isNew = false } = {}) {
   const dialog = $('#modal');
   const draft = JSON.parse(JSON.stringify(game));
   const startStatus = game.status;
-  editorCtx = { draft, refreshCover: () => {}, refreshLinks: () => {} };
+  editorCtx = { draft, refreshCover: () => {}, refreshLinks: () => {}, refreshExtra: () => {} };
   let confirmDelete = false;
   let steamAsked = false;
+  let artAsked = false;
 
   const rerender = () => {
     const scroll = $('.sheet-body', dialog)?.scrollTop || 0;
@@ -581,6 +586,23 @@ function openEditor(game, { isNew = false } = {}) {
       ].filter(Boolean));
     };
     editorCtx.refreshLinks();
+    // Слева под обложкой: главная награда и оценка игроков в Steam
+    const extraBox = h('div', { class: 'editor-extra' });
+    editorCtx.refreshExtra = () => paintExtra(extraBox, draft);
+    editorCtx.refreshExtra();
+    if (!isNew && draft.steamAppId && (!draft.artAt || !draft.awardsAt) && !artAsked) {
+      artAsked = true;
+      refreshArt({ ids: [draft.id] }).then(() => {
+        const g = store.games.get(draft.id);
+        if (!g || !editorCtx || editorCtx.draft !== draft) return;
+        for (const k of ['steamReviews', 'awards', 'artAt', 'awardsAt']) if (g[k] !== undefined) draft[k] = g[k];
+        if (!draft.coverManual && g.cover && g.cover !== draft.cover) {
+          draft.cover = g.cover; draft.coverAlt = g.coverAlt; draft.images = g.images;
+          editorCtx.refreshCover();
+        }
+        editorCtx.refreshExtra();
+      }).catch(() => {});
+    }
     if (!isNew && needsSteamId(draft) && cfg.rawgKey && !steamAsked) {
       steamAsked = true;
       enrichSteam(draft);
@@ -650,7 +672,8 @@ function openEditor(game, { isNew = false } = {}) {
           h('input', { type: 'checkbox', checked: !!draft.favorite, onchange: (e) => { draft.favorite = e.target.checked; } }),
           h('span', { class: 'check-heart', html: ICONS.heartFill }), 'В избранном'),
         field('Отзыв', h('textarea', { class: 'input', rows: '4', placeholder: 'Что понравилось, что нет', oninput: (e) => { draft.review = e.target.value; } }, draft.review || '')),
-        field('Заметки', h('textarea', { class: 'input', rows: '3', placeholder: 'Где остановился, советы, что не забыть', oninput: (e) => { draft.notes = e.target.value; } }, draft.notes || ''))));
+        field('Заметки', h('textarea', { class: 'input', rows: '3', placeholder: 'Где остановился, советы, что не забыть', oninput: (e) => { draft.notes = e.target.value; } }, draft.notes || ''))),
+      extraBox);
 
     const save = async () => {
       draft.title = draft.title.trim();
@@ -694,6 +717,40 @@ function openEditor(game, { isNew = false } = {}) {
 
 function field(label, ...control) {
   return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control);
+}
+
+// Главная награда игры и оценка игроков в Steam (левая колонка карточки игры)
+function paintExtra(box, g) {
+  const parts = [];
+  const aw = g.awards || [];
+  const yearOf = (a) => (a.y ? `, ${a.y}` : '');
+  if (aw.length) {
+    const top = aw[0];
+    parts.push(h('div', { class: 'award' },
+      h('span', { class: 'award-ic', html: ICONS.trophy }),
+      h('div', { class: 'award-text' },
+        h('div', { class: 'extra-cap' }, 'Главная награда'),
+        h('div', { class: 'award-name' }, top.n + yearOf(top)))));
+    if (aw.length > 1) {
+      parts.push(h('details', { class: 'award-more' },
+        h('summary', {}, `Ещё ${aw.length - 1} ${plural(aw.length - 1, ['награда', 'награды', 'наград'])}`),
+        h('ul', {}, aw.slice(1).map((a) => h('li', {}, a.n + yearOf(a))))));
+    }
+  }
+  const r = g.steamReviews;
+  if (r && r.count) {
+    parts.push(h('a', {
+      class: `steam-score ${reviewTone(r)}`, href: `${rawg.steamPage(g.steamAppId)}#app_reviews_hash`, target: '_blank', rel: 'noopener',
+      title: 'Отзывы игроков в Steam',
+    },
+    h('div', { class: 'extra-cap' }, 'Отзывы в Steam'),
+    h('div', { class: 'steam-score-main' }, r.percent != null ? h('b', {}, `${r.percent}%`) : null, r.label ? ` ${r.label}` : ''),
+    h('div', { class: 'steam-score-count' }, `${countText(r.count)} ${plural(r.count, ['отзыв', 'отзыва', 'отзывов'])}`)));
+  } else if (g.steamAppId && (!g.artAt || !g.awardsAt)) {
+    parts.push(h('div', { class: 'muted small extra-wait' }, 'Загружаю награды и оценку в Steam…'));
+  }
+  box.replaceChildren(...parts);
+  box.hidden = !parts.length;
 }
 
 function sheetHead(title, dialog) {
@@ -794,6 +851,7 @@ function openCoverPicker(draft, onDone) {
 
   const choose = (url) => {
     draft.cover = url;
+    draft.coverManual = true; // выбрано руками — автоматически больше не меняем
     draft.coverAlt = url && url !== bg && !url.startsWith('data:') ? bg : '';
     d.close();
     onDone();
@@ -982,8 +1040,13 @@ function renderFeedView(root) {
       if (g) await persist({ ...g, ...patch, ...(patch.status && patch.status !== g.status ? { steamAuto: false } : {}) });
     },
     starInput,
-    // Описание на русском и трейлеры из Steam — через функцию game-info в Supabase
-    steamInfo: sync.configured ? (appid) => sync.callFunction('game-info', { appid }) : null,
+    // Описание на русском и трейлеры из Steam — через функцию game-info в Supabase.
+    // Подключение к Supabase может ещё готовиться (лента открыта сразу при запуске) — ждём его
+    steamInfo: async (appid) => {
+      if (syncReady) await Promise.race([syncReady, new Promise((r) => setTimeout(r, 6000))]);
+      if (!sync.configured) return null;
+      return sync.callFunction('game-info', { appid });
+    },
   });
 }
 
@@ -1023,7 +1086,10 @@ const steamDeps = {
     while (steamFill.running) await new Promise((r) => setTimeout(r, 300));
   },
   // Год и жанры для новых игр подтянутся из RAWG в фоне
-  afterImport: () => { if (cfg.rawgKey) runDetails(); },
+  afterImport: () => {
+    refreshArt().catch((e) => console.warn('art', e));
+    if (cfg.rawgKey) runDetails();
+  },
 };
 
 const gamesWord = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
@@ -1530,7 +1596,20 @@ async function runDetails() {
   const rerender = () => { if (currentView() === 'stats') renderStatsView($('#view')); };
   rerender();
   let batch = [];
-  const flush = async () => { if (batch.length) { const b = batch; batch = []; await store.putRaw(b.map((g) => ({ ...g, updatedAt: Date.now(), dirty: true }))); } };
+  // Поверх свежей записи: пока шла загрузка, человек мог поменять статус или оценку
+  const flush = async () => {
+    if (!batch.length) return;
+    const b = batch; batch = [];
+    const recs = b.map((g) => {
+      const cur = store.games.get(g.id);
+      if (!cur || cur.deleted) return null;
+      const keep = ['tags', 'developers', 'rawgPlaytime', 'genres', 'year', 'detailsAt', 'rawgId', 'rawgSlug', 'platforms', 'images', 'cover', 'rawgTried'];
+      const patch = Object.fromEntries(keep.filter((k) => k in g).map((k) => [k, g[k]]));
+      if (cur.coverManual) { delete patch.cover; delete patch.images; }
+      return { ...cur, ...patch, updatedAt: Date.now(), dirty: true };
+    }).filter(Boolean);
+    await store.putRaw(recs);
+  };
   for (const id of todo) {
     const g = store.games.get(id);
     if (!g || g.deleted) { details.done++; continue; }
@@ -1650,7 +1729,11 @@ async function init() {
     if (sync.notice) { toast(sync.notice); sync.notice = ''; }
     if (sync.recovery && currentView() !== 'settings') { location.hash = '#/settings'; toast('Задайте новый пароль'); }
     if (currentView() === 'settings') { refreshSyncSection(); refreshMeSection(); } else if (listCtx) updateList();
-    if (sync.state === 'idle') { fillSteamIds(); if (sync.user && sync.pulledFor === sync.user.id) autoSteam(); }
+    if (sync.state === 'idle') {
+      fillSteamIds();
+      if (!steamFill.running) refreshArt().catch((e) => console.warn('art', e));
+      if (sync.user && sync.pulledFor === sync.user.id) autoSteam();
+    }
     if (currentView() === 'settings') refreshSteamSection();
   });
   addEventListener('hashchange', () => {
@@ -1683,7 +1766,7 @@ async function init() {
     });
   }
 
-  sync.configure(cfg.supabaseUrl, cfg.supabaseKey);
+  syncReady = sync.configure(cfg.supabaseUrl, cfg.supabaseKey);
   addEventListener('online', () => sync.run());
   let lastWake = Date.now();
   document.addEventListener('visibilitychange', () => {

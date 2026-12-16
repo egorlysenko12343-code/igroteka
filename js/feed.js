@@ -5,6 +5,7 @@ import { h, toast, loadScript, ICONS } from './util.js';
 import * as rawg from './rawg.js';
 import { analyze, fitOf, slugsFor, genreSlug, labelsOf } from './profile.js';
 import { desireInput } from './desire.js';
+import { awardsFor, reviewTone, countText } from './art.js';
 
 const PREFS_KEY = 'igroteka.feed';
 const normTitle = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
@@ -178,6 +179,9 @@ async function ensureDetails(it) {
   if (appId && S.ctx.steamInfo) steam = await S.ctx.steamInfo(appId).catch(() => null);
   it.about = about;
   it.appId = appId;
+  it.steamReviews = (steam && steam.found && steam.reviews) || null;
+  // Главная награда — из Викиданных, параллельно с описанием
+  const awardsP = appId ? awardsFor([appId]).then((m) => m[appId] || []).catch(() => []) : Promise.resolve([]);
 
   // Описание на русском: из Steam (как на странице магазина), иначе из Википедии
   let ru = null;
@@ -186,6 +190,7 @@ async function ensureDetails(it) {
   }
   if (!ru) ru = await wikiRu(r.title).catch(() => null);
   it.ru = ru;
+  it.awards = await awardsP;
 
   // Трейлеры: из Steam (со звуком, свежие), иначе из RAWG
   const steamMovies = steam && steam.found ? (steam.movies || []) : [];
@@ -394,6 +399,7 @@ function appendPage(it) {
       h('div', { class: 'feed-why' }, it.reasons),
       h('h2', { class: 'feed-title' }, r.title),
       h('div', { class: 'feed-meta' }, meta.join(' · '), scoreBits),
+      h('div', { class: 'feed-extra' }),
       features.length ? h('div', { class: 'feed-tags' }, features.map((f) => h('span', { class: 'feed-tag' }, f))) : null,
       desc),
     h('div', { class: 'feed-actions' }),
@@ -406,8 +412,29 @@ function appendPage(it) {
   paintDetails(it);
 }
 
+// Главная награда и оценка в Steam — строкой под названием
+function paintExtra(it) {
+  const box = it.page && it.page.querySelector('.feed-extra');
+  if (!box) return;
+  const parts = [];
+  const top = it.awards && it.awards[0];
+  if (top) {
+    parts.push(h('span', { class: 'feed-award', title: (it.awards || []).slice(0, 6).map((a) => a.n + (a.y ? `, ${a.y}` : '')).join('\n') },
+      h('span', { class: 'feed-award-ic', html: ICONS.trophy }), top.n + (top.y ? `, ${top.y}` : ''),
+      it.awards.length > 1 ? h('span', { class: 'feed-award-more' }, ` +${it.awards.length - 1}`) : null));
+  }
+  const rv = it.steamReviews;
+  if (rv && rv.count) {
+    parts.push(h('span', { class: `feed-steam ${reviewTone(rv)}`, title: `Отзывы в Steam: ${rv.label}, ${rv.percent}% положительных из ${countText(rv.count)}` },
+      'Steam ', h('b', {}, `${rv.percent}%`), ` · ${rv.label}`));
+  }
+  box.replaceChildren(...parts);
+  box.hidden = !parts.length;
+}
+
 function paintDetails(it) {
   if (!it.page) return;
+  paintExtra(it);
   const desc = it.page.querySelector('.feed-desc');
   if (it.detailsState !== 'done') {
     desc.replaceChildren(...(it.detailsState === 'loading' ? [h('span', { class: 'feed-desc-cap' }, 'Загружаю описание…')] : []));
@@ -649,7 +676,8 @@ function startMedia(it) {
   }
 }
 
-// Ставим видео: mp4, иначе webm, иначе поток HLS (через hls.js, если браузер сам не умеет)
+// Ставим видео: mp4, иначе webm, иначе поток HLS.
+// HLS из Steam браузер обычно играет сам; если не смог — пробуем через hls.js (полная сборка: звук у Steam идёт отдельной дорожкой)
 async function attachSource(it, v) {
   const src = it.sources[it.srcIdx];
   if (!src) return;
@@ -665,9 +693,20 @@ async function attachSource(it, v) {
     if (S.items[S.active] === it) startMedia(it);
   };
   v.onerror = next;
-  if (src.kind === 'hls' && !v.canPlayType('application/vnd.apple.mpegurl')) {
+  if (src.kind === 'hls') {
+    if (!src.viaJs && v.canPlayType('application/vnd.apple.mpegurl')) {
+      // Свой плеер браузера не справился — тот же ролик через hls.js
+      v.onerror = () => {
+        if (!v.isConnected) return;
+        src.viaJs = true;
+        v.removeAttribute('src');
+        attachSource(it, v).then(() => playVideo(it, v));
+      };
+      v.src = src.url;
+      return;
+    }
     try {
-      await loadScript('./vendor/hls.light.min.js');
+      await loadScript('./vendor/hls.min.js');
       if (!window.Hls || !window.Hls.isSupported()) { next(); return; }
       const hls = new window.Hls({ capLevelToPlayerSize: true, maxBufferLength: 20 });
       hls.on(window.Hls.Events.ERROR, (_e, d) => { if (d && d.fatal) next(); });

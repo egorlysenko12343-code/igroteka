@@ -324,7 +324,11 @@ dialog[open] { animation: pop .18s ease-out; }
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--surface-3); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 .results-msg:has(.spinner) { flex-direction: row; align-items: center; }
 
-.editor { display: grid; grid-template-columns: 220px 1fr; gap: 24px; }
+.editor { display: grid; grid-template-columns: 220px 1fr; grid-template-rows: auto 1fr; gap: 24px; }
+/* На компьютере: награда и Steam — в левой колонке под обложкой, на телефоне — в конце карточки */
+.editor > .editor-cover { grid-column: 1; grid-row: 1; }
+.editor > .editor-fields { grid-column: 2; grid-row: 1 / span 2; }
+.editor > .editor-extra { grid-column: 1; grid-row: 2; align-self: start; margin-top: -10px; }
 .editor-cover { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 .editor-links { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .editor-links:empty { display: none; }
@@ -686,7 +690,7 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
   .sheet-head { padding-top: calc(10px + env(safe-area-inset-top)); }
   .sheet-body { flex: 1; padding: 6px 16px 20px; }
   .search-sheet { min-height: 0; }
-  .editor { grid-template-columns: 1fr; gap: 18px; }
+  .editor { grid-template-columns: 1fr; grid-template-rows: none; gap: 18px; }
   .editor-cover { flex-direction: row; align-items: flex-end; gap: 14px; }
   .editor-cover .cover.big { width: 120px; flex: none; }
   .editor-cover { flex-wrap: wrap; }
@@ -735,3 +739,40 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
 .steam-how summary { cursor: pointer; color: var(--text); font-weight: 500; }
 .steam-how ul { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 #steam-section .link-btn { margin-top: 12px; }
+
+/* Карточка игры: главная награда и отзывы в Steam (левая колонка) */
+.editor-extra { display: flex; flex-direction: column; gap: 12px; padding-top: 6px; border-top: 1px solid var(--border); margin-top: 2px; }
+.editor-extra[hidden] { display: none; }
+.extra-cap { font-size: 11.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--text-3); margin-bottom: 3px; }
+.award { display: flex; gap: 10px; align-items: flex-start; }
+.award-ic { flex: none; width: 34px; height: 34px; padding: 7px; border-radius: 10px; color: #b7791f; background: linear-gradient(135deg, #fff3c4, #f7d774); box-shadow: inset 0 0 0 1px rgba(183,121,31,.25); }
+.award-ic svg { width: 100%; height: 100%; }
+.award-name { font-weight: 600; font-size: 14px; line-height: 1.3; }
+.award-more { font-size: 13px; color: var(--text-2); }
+.award-more summary { cursor: pointer; color: var(--text-2); }
+.award-more ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.steam-score { display: block; padding: 10px 12px; border-radius: 12px; text-decoration: none; color: inherit; background: var(--surface-2); border: 1px solid var(--border); }
+.steam-score:hover { border-color: var(--text-3); }
+.steam-score-main { font-size: 14px; }
+.steam-score-main b { font-size: 18px; margin-right: 2px; }
+.steam-score.good .steam-score-main { color: #2f84c4; }
+.steam-score.mixed .steam-score-main { color: #b08a2e; }
+.steam-score.bad .steam-score-main { color: #c2492e; }
+.steam-score-count { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+.extra-wait { padding-top: 2px; }
+@media (max-width: 760px) {
+  .editor > .editor-cover, .editor > .editor-fields, .editor > .editor-extra { grid-column: 1; grid-row: auto; }
+  .editor > .editor-extra { margin-top: 0; }
+}
+
+/* Лента: награда и Steam под названием */
+.feed-extra { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
+.feed-extra[hidden] { display: none; }
+.feed-award, .feed-steam { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 13px; background: rgba(10,12,18,.55); color: #fff; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.feed-award { background: linear-gradient(135deg, rgba(247,201,72,.95), rgba(232,163,23,.95)); color: #3b2610; font-weight: 600; border-radius: 12px; }
+.feed-award-ic { width: 15px; height: 15px; display: inline-flex; }
+.feed-award-ic svg { width: 100%; height: 100%; }
+.feed-award-more { opacity: .75; font-weight: 500; }
+.feed-steam.good b { color: #8fd0ff; }
+.feed-steam.mixed b { color: #f3d27a; }
+.feed-steam.bad b { color: #ff9a85; }

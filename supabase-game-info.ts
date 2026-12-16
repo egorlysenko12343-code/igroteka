@@ -1,6 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 // Игротека: функция game-info для Supabase (Edge Functions → Via Editor → имя game-info).
 // 1) По номеру игры в Steam отдаёт короткое описание на русском и трейлеры со звуком — без ключей.
+//    Ещё — обложки из библиотеки Steam (вертикальные, с названием) и оценку игроков в Steam: тоже без ключей.
 // 2) Синхронизация со Steam: по ссылке на профиль отдаёт список игр с часами и достижениями.
 //    Для этого нужен ключ Steam в секрете STEAM_API_KEY (Edge Functions → Secrets).
 //    Ключ хранится только здесь, в браузер и в приложение он не попадает.
@@ -38,11 +39,13 @@ Deno.serve(async (req) => {
   if (req.method === 'POST') {
     try { body = (await req.json()) || {}; } catch { /* пусто */ }
   }
+  if (body.action === 'steam-items') return json(await steamItems(body.appids), 200);
   if (typeof body.action === 'string' && body.action.startsWith('steam-')) return steamAction(req, body);
 
   const appid = new URL(req.url).searchParams.get('appid') || String(body.appid || '');
   if (!/^\d{1,10}$/.test(appid)) return json({ error: 'bad appid' }, 400);
 
+  const itemsP = steamItems([appid]).catch(() => ({ items: {} as Record<string, any> }));
   let r: Response;
   try {
     r = await fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&l=russian&cc=ru`, {
@@ -70,8 +73,11 @@ Deno.serve(async (req) => {
     .filter((m) => m.mp4 || m.webm || m.hls);
   movies.sort((a, b) => Number(b.highlight) - Number(a.highlight));
 
+  const extra = (await itemsP).items[appid] || {};
   return json({
     found: true,
+    cover: extra.cover || '',
+    reviews: extra.reviews || null,
     name: clean(d.name),
     short: clean(d.short_description),
     developers: d.developers || [],
@@ -79,6 +85,44 @@ Deno.serve(async (req) => {
     movies: movies.slice(0, 3),
   });
 });
+
+// ---------- Обложки и оценки игроков из Steam (до 30 игр за раз) ----------
+// Steam отдаёт их всем: вертикальная обложка из библиотеки (600×900, с названием игры) и сводка отзывов.
+
+const ASSETS = 'https://shared.akamai.steamstatic.com/store_item_assets/';
+
+async function steamItems(list: unknown): Promise<{ items: Record<string, any> }> {
+  const ids = (Array.isArray(list) ? list : []).map((x) => Number(x)).filter((x) => x > 0 && x < 1e10).slice(0, 30);
+  const items: Record<string, any> = {};
+  if (!ids.length) return { items };
+  const input = {
+    ids: ids.map((appid) => ({ appid })),
+    context: { language: 'russian', country_code: 'US' },
+    data_request: { include_assets: true, include_reviews: true },
+  };
+  const url = `${Deno.env.get('STEAM_API_BASE') ?? 'https://api.steampowered.com'}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;
+  let body: any = null;
+  for (let attempt = 0; attempt < 2 && !body; attempt++) {
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': 'Igroteka', Accept: 'application/json' } });
+      if (r.ok) body = await r.json();
+    } catch { /* ещё раз */ }
+  }
+  for (const it of body?.response?.store_items ?? []) {
+    if (!it || !it.appid) continue;
+    const a = it.assets || {};
+    const fmt: string = a.asset_url_format || '';
+    const asset = (f: string | undefined) => (f && fmt ? ASSETS + fmt.replace('${FILENAME}', f) : '');
+    const rv = it.reviews?.summary_filtered;
+    items[String(it.appid)] = {
+      cover: asset(a.library_capsule),
+      cover2x: asset(a.library_capsule_2x),
+      header: asset(a.header),
+      reviews: rv && rv.review_count ? { label: rv.review_score_label || '', percent: rv.percent_positive ?? null, count: rv.review_count, score: rv.review_score ?? null } : null,
+    };
+  }
+  return { items };
+}
 
 // ---------- Синхронизация со Steam ----------
 
