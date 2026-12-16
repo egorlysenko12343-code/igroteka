@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Игротека</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; align-items: center; justify-content: center; background: #101218; color: #e8eaf0;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .box { max-width: 420px; padding: 24px; text-align: center; }
+  h1 { font-size: 22px; margin: 0 0 10px; }
+  p { color: #9aa3b5; margin: 0 0 22px; }
+  button { height: 42px; padding: 0 22px; border: 0; border-radius: 999px; background: #e24d8b; color: #fff;
+    font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Нет подключения к интернету</h1>
+  <p>При первом запуске Игротеке нужен интернет. Дальше она работает и без него.</p>
+  <button id="retry" type="button">Повторить</button>
+</div>
+<script>
+  const to = new URLSearchParams(location.search).get('to');
+  document.getElementById('retry').onclick = () => { if (to) location.href = to; };
+  addEventListener('online', () => { if (to) location.href = to; });
+</script>
+</body>
+</html>

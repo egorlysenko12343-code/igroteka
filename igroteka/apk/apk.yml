@@ -1,0 +1,145 @@
+# Автосборка Игротеки: APK для Android и установщик для Windows.
+# Этот файл должен лежать в репозитории по пути .github/workflows/apk.yml
+# После каждого изменения на GitHub собираются новые APK и exe и выкладываются в Releases.
+# А раз в три дня он «будит» базу, чтобы бесплатный проект Supabase не засыпал.
+
+name: Сборка приложений
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'supabase.sql'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 */3 * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && 'ping' || 'build' }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - uses: android-actions/setup-android@v4
+
+      # Скачанные библиотеки хранятся между сборками — меньше запросов к Maven Central
+      - name: Кэш Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apk/package.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Собрать APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          APK_URL: https://github.com/${{ github.repository }}/releases/latest/download/igroteka.apk
+        run: bash apk/build.sh
+
+      - name: Подписать APK
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: bash apk/sign.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: igroteka.apk
+          retention-days: 3
+
+  windows:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Собрать установщик для Windows
+        shell: bash
+        working-directory: desktop
+        env:
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          printf '{"url":"https://%s.github.io/%s/"}\n' "${OWNER,,}" "$REPO" > site.json
+          cat site.json
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version="$VERSION_NAME"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: desktop/dist/igroteka-setup.exe
+          retention-days: 3
+
+  release:
+    needs: [apk, windows]
+    # APK выкладывается, даже если сборка для Windows не удалась
+    if: always() && needs.apk.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Выложить в Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l out
+          files=(out/igroteka.apk)
+          if [ -f out/igroteka-setup.exe ]; then files+=(out/igroteka-setup.exe); else echo "::warning::Установщик для Windows не собрался — в этом выпуске только APK"; fi
+          gh release create "v1.0.${{ github.run_number }}" "${files[@]}" \
+            --repo "${{ github.repository }}" \
+            --title "Игротека 1.0.${{ github.run_number }}" \
+            --notes "igroteka.apk — для телефона на Android, igroteka-setup.exe — для компьютера с Windows." \
+            --latest
+
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: config.js
+          sparse-checkout-cone-mode: false
+
+      - name: Разбудить базу
+        run: |
+          URL=$(grep -oE 'SUPABASE_URL:[[:space:]]*"[^"]*"' config.js | sed -E 's/.*"([^"]*)"/\1/')
+          KEY=$(grep -oE 'SUPABASE_KEY:[[:space:]]*"[^"]*"' config.js | sed -E 's/.*"([^"]*)"/\1/')
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "В config.js нет адреса базы — будить нечего"
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/rest/v1/games?select=id&limit=1" -H "apikey: $KEY")
+          echo "База ответила: $code"

@@ -1,0 +1,15 @@
+{
+  "appId": "com.igroteka.app",
+  "appName": "Игротека",
+  "webDir": "www",
+  "backgroundColor": "#101218",
+  "android": {
+    "backgroundColor": "#101218"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

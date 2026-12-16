@@ -1,0 +1,26 @@
+// Скачивать библиотеки Maven Central с зеркала Google.
+// Maven Central иногда отвечает серверам GitHub «слишком много запросов» (429),
+// тогда сборка (apk/build.sh) пробует ещё раз уже через это зеркало.
+
+def MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def useMirror = { RepositoryHandler repos ->
+    repos.withType(MavenArtifactRepository).configureEach { repo ->
+        def u = repo.url.toString()
+        if (u.contains('repo.maven.apache.org') || u.contains('repo1.maven.org')) {
+            repo.url = MIRROR
+        }
+    }
+}
+
+beforeSettings { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.buildscript.repositories)
+}
+settingsEvaluated { settings ->
+    useMirror(settings.dependencyResolutionManagement.repositories)
+}
+allprojects { project ->
+    useMirror(project.buildscript.repositories)
+    useMirror(project.repositories)
+}

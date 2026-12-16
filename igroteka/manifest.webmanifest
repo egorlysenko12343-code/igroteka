@@ -1,0 +1,21 @@
+{
+  "name": "Игротека — мои игры",
+  "short_name": "Игротека",
+  "description": "Личный трекер пройденных игр: библиотека, бэклог, вишлист и статистика",
+  "lang": "ru",
+  "id": "./",
+  "start_url": "./#/library",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101218",
+  "theme_color": "#101218",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Статистика", "url": "./#/stats" },
+    { "name": "Бэклог", "url": "./#/backlog" }
+  ]
+}

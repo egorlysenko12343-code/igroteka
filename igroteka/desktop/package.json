@@ -1,0 +1,58 @@
+{
+  "name": "igroteka-desktop",
+  "productName": "Игротека",
+  "version": "1.0.0",
+  "description": "Игротека для Windows. Собирается на GitHub, руками ничего делать не нужно.",
+  "author": "Igroteka",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.igroteka.app",
+    "productName": "Игротека",
+    "artifactName": "igroteka-setup.exe",
+    "files": [
+      "main.js",
+      "offline.html",
+      "site.json",
+      "icon.png"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "protocols": [
+      {
+        "name": "Igroteka",
+        "schemes": [
+          "com.igroteka.app"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "executableName": "Igroteka"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "Игротека",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}
