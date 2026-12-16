@@ -1,9 +1,10 @@
 // Экран статистики: цифры и простые графики без сторонних библиотек.
 
-import { h, plural, ratingText, starsText } from './util.js';
+import { h, plural, ratingText, starsText, ICONS } from './util.js';
 import { STATUSES } from './store.js';
 import { analyze, wishInfo } from './profile.js';
 import { faceSvg, DESIRE } from './desire.js';
+import { favTop, TOP_SIZE } from './favorites.js';
 
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const MONTHS_FULL = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
@@ -11,7 +12,7 @@ const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
 
 const finYear = (g) => (g.finishedAt ? Number(g.finishedAt.slice(0, 4)) : null);
 
-export function renderStats(root, list, { year, onYear, onOpen, cover, profile, actions }) {
+export function renderStats(root, list, { year, onYear, onOpen, cover, profile, actions, favs }) {
   const lib = list.filter((g) => STATUSES[g.status] && STATUSES[g.status].group === 'library');
   const years = [...new Set(lib.map(finYear).filter(Boolean))].sort((a, b) => b - a);
   if (year && !years.includes(Number(year))) year = '';
@@ -98,15 +99,56 @@ export function renderStats(root, list, { year, onYear, onOpen, cover, profile, 
   }
 
 
-  // Лучшие — только пройденные до конца
-  const best = rated.filter((g) => g.status === 'completed').sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || '')).slice(0, 5);
-  if (best.length) {
-    panels.push(panel(year ? `Лучшие игры ${year} года` : 'Лучшие игры', h('ol', { class: 'best' },
-      best.map((g) => h('li', {},
-        h('button', { type: 'button', class: 'best-row', onclick: () => onOpen(g.id) },
-          h('span', { class: 'best-cover' }, cover(g, 120)),
-          h('span', { class: 'best-title' }, g.title),
-          h('span', { class: 'stars-mini' }, starsText(g.rating))))))));
+  // Любимые игры: топ-5 крупно, места расставляет сам человек
+  if (!year && favs) {
+    const ft = favTop(list);
+    const editing = favs.editing;
+    if (!ft.empty || editing) {
+      // В режиме «Расставить» показываем только то, что расставлено руками
+      const slots = editing && !ft.manual ? Array(TOP_SIZE).fill(null) : ft.slots;
+      const ids = slots.map((g) => (g ? g.id : null));
+      const slot = (g, i) => {
+        const rank = i + 1;
+        if (!g) {
+          return h('li', { class: `fav-card vacant rank-${rank}` },
+            h('button', { type: 'button', class: 'fav-hit', onclick: () => favs.pick(rank, ids), 'aria-label': `Выбрать игру на ${rank} место` },
+              h('span', { class: 'fav-cover fav-empty' }, h('span', { class: 'fav-rank' }, String(rank)), h('span', { class: 'fav-plus', html: ICONS.plus })),
+              h('span', { class: 'fav-title muted' }, 'Выбрать игру')));
+        }
+        return h('li', { class: `fav-card rank-${rank}` },
+          h('button', {
+            type: 'button', class: 'fav-hit',
+            onclick: () => (editing ? favs.pick(rank, ids) : onOpen(g.id)),
+            'aria-label': editing ? `${rank} место: ${g.title}. Поставить другую игру` : `${rank} место: ${g.title}`,
+          },
+          h('span', { class: 'fav-cover' }, cover(g, 300), h('span', { class: 'fav-rank' }, String(rank))),
+          h('span', { class: 'fav-title' }, g.title),
+          g.rating ? h('span', { class: 'stars-mini' }, starsText(g.rating)) : h('span', { class: 'muted small' }, STATUSES[g.status].label)),
+          editing ? h('div', { class: 'fav-tools' },
+            h('button', { type: 'button', class: 'fav-tool', title: 'Выше', 'aria-label': `Поднять «${g.title}» на ${rank - 1} место`, disabled: rank === 1, html: ICONS.left, onclick: () => favs.move(ids, i, -1) }),
+            h('button', { type: 'button', class: 'fav-tool', title: 'Ниже', 'aria-label': `Опустить «${g.title}» на ${rank + 1} место`, disabled: rank === TOP_SIZE, html: ICONS.right, onclick: () => favs.move(ids, i, 1) }),
+            h('button', { type: 'button', class: 'fav-tool', title: 'Убрать из топа', 'aria-label': `Убрать «${g.title}» из топа`, html: ICONS.close, onclick: () => favs.remove(ids, i) })) : null);
+      };
+      const note = editing
+        ? 'Нажмите на место, чтобы поставить туда игру. Стрелками игры меняются местами, крестик убирает игру из топа.'
+        : !ft.manual
+          ? 'Пока это пройденные игры с сердечком и лучшими оценками. Нажмите «Расставить», чтобы самому выбрать игры и места.'
+          : null;
+      panels.unshift(h('section', { class: 'panel wide fav-panel' + (editing ? ' editing' : '') },
+        h('div', { class: 'panel-head' },
+          h('h2', {}, 'Любимые игры'),
+          h('button', { type: 'button', class: editing ? 'btn primary small' : 'btn ghost small', onclick: () => favs.toggle(ids, ft.manual) }, editing ? 'Готово' : 'Расставить')),
+        note ? h('p', { class: 'panel-note fav-hint' }, note) : null,
+        h('ol', { class: 'fav-top' }, slots.map(slot)),
+        ft.rest.length && !editing ? h('div', { class: 'fav-rest' },
+          h('h3', {}, 'Ещё с сердечком'),
+          h('ol', { class: 'best' },
+            ft.rest.map((g) => h('li', {},
+              h('button', { type: 'button', class: 'best-row', onclick: () => onOpen(g.id) },
+                h('span', { class: 'best-cover' }, cover(g, 120)),
+                h('span', { class: 'best-title' }, g.title),
+                g.rating ? h('span', { class: 'stars-mini' }, starsText(g.rating)) : null))))) : null));
+    }
   }
 
   // Вишлист
