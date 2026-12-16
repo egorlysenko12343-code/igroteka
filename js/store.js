@@ -4,14 +4,14 @@ const DB_NAME = 'igroteka';
 const DB_VERSION = 1;
 
 export const STATUSES = {
-  playing:   { label: 'Играю',   group: 'library',  color: 'var(--st-playing)' },
-  completed: { label: 'Прошёл',  group: 'library',  color: 'var(--st-completed)' },
-  played:    { label: 'Играл',   group: 'library',  color: 'var(--st-played)' },
-  shelved:   { label: 'Отложил', group: 'library',  color: 'var(--st-shelved)' },
-  dropped:   { label: 'Бросил',  group: 'library',  color: 'var(--st-dropped)' },
-  backlog:   { label: 'Бэклог',  group: 'backlog',  color: 'var(--st-backlog)' },
-  unlaunched: { label: 'Не запускалась', group: 'backlog', color: 'var(--st-unlaunched)' },
-  wishlist:  { label: 'Вишлист', group: 'wishlist', color: 'var(--st-wishlist)' },
+  playing:   { label: 'Playing', group: 'library',  color: 'var(--st-playing)' },
+  completed: { label: 'Completed', group: 'library',  color: 'var(--st-completed)' },
+  played:    { label: 'Played', group: 'library',  color: 'var(--st-played)' },
+  shelved:   { label: 'Shelved', group: 'library',  color: 'var(--st-shelved)' },
+  dropped:   { label: 'Dropped', group: 'library',  color: 'var(--st-dropped)' },
+  backlog:   { label: 'Backlog', group: 'backlog',  color: 'var(--st-backlog)' },
+  unlaunched: { label: 'Never launched', group: 'backlog', color: 'var(--st-unlaunched)' },
+  wishlist:  { label: 'Wishlist', group: 'wishlist', color: 'var(--st-wishlist)' },
 };
 
 export const games = new Map();

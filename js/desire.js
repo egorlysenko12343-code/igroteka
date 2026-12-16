@@ -4,9 +4,9 @@
 import { h } from './util.js';
 
 export const DESIRE = {
-  1: { label: 'Полежит в бэклоге', short: 'Полежит' },
-  2: { label: 'Пройду почти сразу после покупки', short: 'Почти сразу' },
-  3: { label: 'Пройду сразу после покупки', short: 'Сразу' },
+  1: { label: 'It can wait in the backlog', short: 'Can wait' },
+  2: { label: 'I’ll play it soon after buying', short: 'Soon' },
+  3: { label: 'I’ll play it right after buying', short: 'Right away' },
 };
 
 const INK = '#3b2610';
@@ -62,14 +62,14 @@ export function faceSvg(level, size = 40) {
 export function desireInput(value, onChange) {
   let current = value || 0;
   const label = h('div', { class: 'desire-label' });
-  const row = h('div', { class: 'desire-row', role: 'radiogroup', 'aria-label': 'Насколько хочется' });
+  const row = h('div', { class: 'desire-row', role: 'radiogroup', 'aria-label': 'How much you want it' });
   const paint = () => {
     [...row.children].forEach((b) => {
       const on = Number(b.dataset.v) === current;
       b.classList.toggle('active', on);
       b.setAttribute('aria-checked', String(on));
     });
-    label.textContent = current ? DESIRE[current].label : 'Выберите лицо';
+    label.textContent = current ? DESIRE[current].label : 'Pick a face';
     label.classList.toggle('muted', !current);
   };
   for (const v of [1, 2, 3]) {

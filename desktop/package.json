@@ -1,8 +1,8 @@
 {
   "name": "igroteka-desktop",
-  "productName": "Игротека",
+  "productName": "gameTrack",
   "version": "1.0.0",
-  "description": "Игротека для Windows. Собирается на GitHub, руками ничего делать не нужно.",
+  "description": "gameTrack for Windows. Built on GitHub automatically.",
   "author": "Igroteka",
   "license": "UNLICENSED",
   "private": true,
@@ -13,7 +13,7 @@
   },
   "build": {
     "appId": "com.igroteka.app",
-    "productName": "Игротека",
+    "productName": "gameTrack",
     "artifactName": "igroteka-setup.exe",
     "files": [
       "main.js",
@@ -48,7 +48,7 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "shortcutName": "Игротека",
+      "shortcutName": "gameTrack",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "runAfterFinish": true,

@@ -5,7 +5,7 @@ import { h, toast, loadScript, ICONS } from './util.js';
 import * as rawg from './rawg.js';
 import { analyze, fitOf, slugsFor, genreSlug, labelsOf } from './profile.js';
 import { desireInput } from './desire.js';
-import { awardsFor, reviewTone, countText } from './art.js';
+import { awardsFor, reviewTone, countText, steamLabel } from './art.js';
 
 const PREFS_KEY = 'igroteka.feed';
 const normTitle = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
@@ -79,13 +79,13 @@ function buildQueries(list) {
 }
 
 function reasonsOf(fit, r) {
-  if (fit.pros.length) return `Вам нравятся ${joinRu(fit.pros.slice(0, 3))}`;
-  if (S.profile && S.profile.enough) return 'Высоко оценена игроками';
-  return r.metacritic >= 85 ? 'Одна из самых высоко оценённых' : 'Популярна у игроков';
+  if (fit.pros.length) return `You like ${joinRu(fit.pros.slice(0, 3))}`;
+  if (S.profile && S.profile.enough) return 'Highly rated by players';
+  return r.metacritic >= 85 ? 'One of the highest rated' : 'Popular with players';
 }
 
 function joinRu(a) {
-  return a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} и ${a[a.length - 1]}`;
+  return a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
 }
 
 // Запрос к RAWG: новые подходящие игры в общий запас
@@ -156,7 +156,7 @@ async function loadMore() {
       requestAnimationFrame(() => { if (S.els) { S.els.feed.scrollTop = page.offsetTop; setActive(firstNew, true); } });
     }
   } catch (e) {
-    S.error = e && e.kind === 'key' ? 'RAWG не принял ключ — подборка не загрузилась.' : 'Не получилось загрузить подборку. Проверьте интернет.';
+    S.error = e && e.kind === 'key' ? 'RAWG rejected the key — couldn’t load the feed.' : 'Couldn’t load the feed. Check your connection.';
   } finally {
     S.loading = false;
     paintEnd();
@@ -183,12 +183,11 @@ async function ensureDetails(it) {
   // Главная награда — из Викиданных, параллельно с описанием
   const awardsP = appId ? awardsFor([appId]).then((m) => m[appId] || []).catch(() => []) : Promise.resolve([]);
 
-  // Описание на русском: из Steam (как на странице магазина), иначе из Википедии
+  // Описание: из Steam (как на странице магазина), иначе из RAWG
   let ru = null;
-  if (steam && steam.found && isRussian(steam.short)) {
+  if (steam && steam.found && String(steam.short || '').length > 20) {
     ru = { text: sentences(steam.short, 4, 480), source: 'Steam', link: `https://store.steampowered.com/app/${appId}/` };
   }
-  if (!ru) ru = await wikiRu(r.title).catch(() => null);
   it.ru = ru;
   it.awards = await awardsP;
 
@@ -213,13 +212,6 @@ async function ensureDetails(it) {
   if (S.items[S.active] === it) startMedia(it);
 }
 
-const isRussian = (t) => {
-  const s = String(t || '');
-  const letters = s.match(/\p{L}/gu) || [];
-  const cyr = s.match(/[а-яё]/giu) || [];
-  return letters.length > 20 && cyr.length / letters.length > 0.5;
-};
-
 // Первые несколько предложений, не длиннее max знаков
 function sentences(text, n, max) {
   const parts = String(text || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?…])\s+(?=[«"A-ZА-ЯЁ0-9])/u);
@@ -231,39 +223,18 @@ function sentences(text, n, max) {
   return out || String(text || '').slice(0, max);
 }
 
-// Краткое описание игры из русской Википедии
-async function wikiRu(title) {
-  const api = 'https://ru.wikipedia.org/w/api.php';
-  const q = new URLSearchParams({ action: 'query', list: 'search', srsearch: `${title} игра`, srlimit: '5', format: 'json', origin: '*' });
-  const res = await fetch(`${api}?${q}`);
-  if (!res.ok) return null;
-  const hits = ((await res.json()).query || {}).search || [];
-  const want = new Set([normTitle(title), baseTitle(title)]);
-  for (const hit of hits) {
-    const t = normTitle(hit.title.replace(/\s*\([^)]*\)\s*$/, ''));
-    if (!want.has(t)) continue;
-    const sres = await fetch(`https://ru.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`);
-    if (!sres.ok) continue;
-    const sum = await sres.json();
-    if (!sum || sum.type === 'disambiguation' || !sum.extract) continue;
-    if (!/игр/i.test(`${sum.description || ''} ${sum.extract}`)) continue;
-    return { text: sentences(sum.extract, 3, 420), source: 'Википедия', link: (sum.content_urls && sum.content_urls.desktop && sum.content_urls.desktop.page) || '' };
-  }
-  return null;
-}
-
 // ---------- Отрисовка ----------
 
 export function renderFeed(root, ctx) {
   S.ctx = ctx;
-  const feed = h('div', { class: 'feed', tabindex: '0', 'aria-label': 'Подборка игр. Листайте вверх и вниз' });
+  const feed = h('div', { class: 'feed', tabindex: '0', 'aria-label': 'Game feed. Scroll up and down' });
   const end = h('div', { class: 'feed-page feed-end' });
   const top = h('div', { class: 'feed-top' },
-    h('span', { class: 'feed-top-title' }, 'Для вас'),
-    h('button', { type: 'button', class: 'feed-top-btn', title: 'Собрать подборку заново', 'aria-label': 'Собрать подборку заново', html: ICONS.refresh, onclick: () => resetFeed() }));
+    h('span', { class: 'feed-top-title' }, 'For you'),
+    h('button', { type: 'button', class: 'feed-top-btn', title: 'Rebuild the feed', 'aria-label': 'Rebuild the feed', html: ICONS.refresh, onclick: () => resetFeed() }));
   const nav = h('div', { class: 'feed-nav' },
-    h('button', { type: 'button', class: 'feed-nav-btn', 'aria-label': 'Предыдущая игра', html: ICONS.up, onclick: () => go(-1) }),
-    h('button', { type: 'button', class: 'feed-nav-btn', 'aria-label': 'Следующая игра', html: ICONS.down, onclick: () => go(1) }));
+    h('button', { type: 'button', class: 'feed-nav-btn', 'aria-label': 'Previous game', html: ICONS.up, onclick: () => go(-1) }),
+    h('button', { type: 'button', class: 'feed-nav-btn', 'aria-label': 'Next game', html: ICONS.down, onclick: () => go(1) }));
   const wrap = h('section', { class: 'feed-wrap' }, feed, top, nav);
   wrap.addEventListener('click', () => { if (S.autoMuted) unmuteAfterGesture(); }, true);
   root.replaceChildren(wrap);
@@ -356,22 +327,22 @@ function paintEnd() {
   const end = S.els.end;
   let body;
   if (!S.ctx.key()) {
-    body = [h('div', { class: 'feed-end-title' }, 'Подборке нужен ключ RAWG'),
-      h('p', {}, 'Игры для ленты берутся из базы RAWG. Впишите ключ в config.js или в Настройках.')];
+    body = [h('div', { class: 'feed-end-title' }, 'The feed needs a RAWG key'),
+      h('p', {}, 'Games for the feed come from the RAWG database. Add your key in config.js or in Settings.')];
   } else if (S.error) {
     body = [h('div', { class: 'feed-end-title' }, S.error),
-      h('button', { type: 'button', class: 'btn primary', onclick: () => loadMore() }, 'Попробовать ещё раз')];
+      h('button', { type: 'button', class: 'btn primary', onclick: () => loadMore() }, 'Try again')];
   } else if (S.loading) {
-    body = [h('span', { class: 'spinner big' }), h('p', {}, S.items.length ? 'Подбираю ещё…' : 'Подбираю игры под ваш вкус…')];
+    body = [h('span', { class: 'spinner big' }), h('p', {}, S.items.length ? 'Finding more…' : 'Finding games for your taste…')];
   } else if (S.exhausted) {
-    body = [h('div', { class: 'feed-end-title' }, 'На сегодня всё'),
-      h('p', {}, 'Подходящие игры закончились. Отмечайте игры пройденными и ставьте оценки — подборка станет больше и точнее.'),
-      h('button', { type: 'button', class: 'btn ghost', onclick: () => resetFeed() }, h('span', { class: 'ic', html: ICONS.refresh }), 'Собрать заново')];
+    body = [h('div', { class: 'feed-end-title' }, 'That’s all for today'),
+      h('p', {}, 'No more matching games. Mark games as completed and rate them — the feed will grow and get more accurate.'),
+      h('button', { type: 'button', class: 'btn ghost', onclick: () => resetFeed() }, h('span', { class: 'ic', html: ICONS.refresh }), 'Rebuild')];
   } else {
     body = [h('span', { class: 'spinner big' })];
   }
   const weak = S.profile && !S.profile.enough && !S.items.length
-    ? h('p', { class: 'muted small' }, 'Пока это просто популярные игры. Когда в списке будет хотя бы 5 сыгранных игр с оценками, подборка подстроится под ваш вкус.')
+    ? h('p', { class: 'muted small' }, 'For now these are just popular games. Once you have at least 5 rated played games, the feed will adapt to your taste.')
     : null;
   end.replaceChildren(h('div', { class: 'feed-end-box' }, ...[...body, weak].filter(Boolean)));
 }
@@ -390,8 +361,8 @@ function appendPage(it) {
   const scoreBits = [];
   if (r.rawgRating) {
     const val = String(r.rawgRating.toFixed(1)).replace('.', ',');
-    scoreBits.push(h('span', { class: 'feed-score', title: `Средняя оценка игроков на сайте RAWG: ${val} из 5${r.ratingsCount ? ` (оценок: ${r.ratingsCount})` : ''}` },
-      h('span', { class: 'feed-star', html: ICONS.star }), val, h('span', { class: 'feed-score-src' }, 'у игроков RAWG')));
+    scoreBits.push(h('span', { class: 'feed-score', title: `Average player rating on RAWG: ${val} out of 5${r.ratingsCount ? ` (${r.ratingsCount} ratings)` : ''}` },
+      h('span', { class: 'feed-star', html: ICONS.star }), val, h('span', { class: 'feed-score-src' }, 'RAWG players')));
   }
   if (r.metacritic) scoreBits.push(h('span', { class: 'feed-mc', title: 'Metacritic' }, `Metacritic ${r.metacritic}`));
   const features = labelsOf(r).filter((l) => !(r.genres || []).some((gn) => gn.toLowerCase() === l.toLowerCase())).slice(0, 4);
@@ -431,8 +402,8 @@ function paintExtra(it) {
   }
   const rv = it.steamReviews;
   if (rv && rv.count) {
-    parts.push(h('span', { class: `feed-steam ${reviewTone(rv)}`, title: `Отзывы в Steam: ${rv.label}, ${rv.percent}% положительных из ${countText(rv.count)}` },
-      'Steam ', h('b', {}, `${rv.percent}%`), ` · ${rv.label}`));
+    parts.push(h('span', { class: `feed-steam ${reviewTone(rv)}`, title: `Steam reviews: ${steamLabel(rv)}, ${rv.percent}% positive of ${countText(rv.count)}` },
+      'Steam ', h('b', {}, `${rv.percent}%`), ` · ${steamLabel(rv)}`));
   }
   box.replaceChildren(...parts);
   box.hidden = !parts.length;
@@ -443,22 +414,22 @@ function paintDetails(it) {
   paintExtra(it);
   const desc = it.page.querySelector('.feed-desc');
   if (it.detailsState !== 'done') {
-    desc.replaceChildren(...(it.detailsState === 'loading' ? [h('span', { class: 'feed-desc-cap' }, 'Загружаю описание…')] : []));
+    desc.replaceChildren(...(it.detailsState === 'loading' ? [h('span', { class: 'feed-desc-cap' }, 'Loading description…')] : []));
     return;
   }
   const more = (len) => {
     if (len <= 200) return null;
     const b = h('button', { type: 'button', class: 'feed-more', onclick: () => {
       const open = desc.classList.toggle('open');
-      b.textContent = open ? 'Свернуть' : 'Ещё';
-    } }, 'Ещё');
+      b.textContent = open ? 'Less' : 'More';
+    } }, 'More');
     return b;
   };
   if (it.ru) {
     desc.replaceChildren(...[
       h('p', { class: 'feed-desc-text' }, it.ru.text),
       more(it.ru.text.length),
-      h('div', { class: 'feed-desc-src' }, 'Описание: ', it.ru.link ? h('a', { href: it.ru.link, target: '_blank', rel: 'noopener' }, it.ru.source) : it.ru.source),
+      h('div', { class: 'feed-desc-src' }, 'Description: ', it.ru.link ? h('a', { href: it.ru.link, target: '_blank', rel: 'noopener' }, it.ru.source) : it.ru.source),
     ].filter(Boolean));
     return;
   }
@@ -466,9 +437,9 @@ function paintDetails(it) {
   if (!en) { desc.replaceChildren(); return; }
   const text = sentences(en, 3, 420);
   desc.replaceChildren(...[
-    h('div', { class: 'feed-desc-cap' }, 'Описания на русском не нашлось — вот английское с RAWG'),
-    h('p', { class: 'feed-desc-text', lang: 'en' }, text),
+    h('p', { class: 'feed-desc-text' }, text),
     more(text.length),
+    h('div', { class: 'feed-desc-src' }, 'Description: RAWG'),
   ].filter(Boolean));
 }
 
@@ -487,18 +458,18 @@ function paintActions(it) {
   const muted = vid ? vid.muted : yf ? ytMuted(yf) : S.muted;
   box.replaceChildren(...[
     it.inList === 'wishlist'
-      ? actionBtn(ICONS.heartFill, 'В вишлисте', () => showDesire(it), { class: 'feed-act on' })
-      : actionBtn(ICONS.heart, 'Хочу', () => wish(it)),
-    actionBtn(ICONS.close, 'Не моё', () => skip(it)),
-    actionBtn(ICONS.check, 'Играл', () => played(it)),
-    hasVideo ? actionBtn(muted ? ICONS.mute : ICONS.volume, muted ? 'Звук' : 'Тише', () => toggleSound(), { class: 'feed-act sound' }) : null,
-    h('a', { class: 'feed-act', href: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${r.title} trailer`)}`, target: '_blank', rel: 'noopener', title: 'Трейлеры на YouTube' },
+      ? actionBtn(ICONS.heartFill, 'Wishlisted', () => showDesire(it), { class: 'feed-act on' })
+      : actionBtn(ICONS.heart, 'Want', () => wish(it)),
+    actionBtn(ICONS.close, 'Not for me', () => skip(it)),
+    actionBtn(ICONS.check, 'Played', () => played(it)),
+    hasVideo ? actionBtn(muted ? ICONS.mute : ICONS.volume, muted ? 'Sound' : 'Mute', () => toggleSound(), { class: 'feed-act sound' }) : null,
+    h('a', { class: 'feed-act', href: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${r.title} trailer`)}`, target: '_blank', rel: 'noopener', title: 'Trailers on YouTube' },
       h('span', { class: 'feed-act-ic', html: ICONS.youtube }), h('span', { class: 'feed-act-label' }, 'YouTube')),
     // Есть в Steam — ссылка на магазин, иначе на страницу RAWG
     it.appId
-      ? h('a', { class: 'feed-act steam', href: rawg.steamPage(it.appId), target: '_blank', rel: 'noopener', title: 'Страница игры в Steam' },
+      ? h('a', { class: 'feed-act steam', href: rawg.steamPage(it.appId), target: '_blank', rel: 'noopener', title: 'Game page on Steam' },
         h('span', { class: 'feed-act-ic', html: ICONS.external }), h('span', { class: 'feed-act-label' }, 'Steam'))
-      : r.rawgSlug ? h('a', { class: 'feed-act rawg', href: rawg.rawgPage(r.rawgSlug), target: '_blank', rel: 'noopener', title: 'Страница игры на RAWG' },
+      : r.rawgSlug ? h('a', { class: 'feed-act rawg', href: rawg.rawgPage(r.rawgSlug), target: '_blank', rel: 'noopener', title: 'Game page on RAWG' },
         h('span', { class: 'feed-act-ic', html: ICONS.external }), h('span', { class: 'feed-act-label' }, 'RAWG')) : null].filter(Boolean));
 }
 
@@ -519,12 +490,12 @@ function showDesire(it) {
   if (!g) return;
   it.gameId = g.id;
   pop.replaceChildren(
-    h('div', { class: 'feed-desire-title' }, `«${it.r.title}» в вишлисте. Насколько хочется?`),
+    h('div', { class: 'feed-desire-title' }, `“${it.r.title}” is in your wishlist. How much do you want it?`),
     desireInput(g.desire || 0, async (v) => {
       await S.ctx.onDesire(g.id, v);
       setTimeout(() => { pop.hidden = true; }, 700);
     }),
-    h('button', { type: 'button', class: 'feed-more', onclick: () => { pop.hidden = true; } }, 'Потом'));
+    h('button', { type: 'button', class: 'feed-more', onclick: () => { pop.hidden = true; } }, 'Later'));
   pop.hidden = false;
 }
 
@@ -555,7 +526,7 @@ function skip(it) {
   prefs.hidden.push(it.r.rawgId);
   nudge(it.r, -0.04);
   const i = removeItem(it);
-  toast(`Больше не покажу «${it.r.title}»`, { label: 'Вернуть', run: () => {
+  toast(`Won’t show “${it.r.title}” again`, { label: 'Undo', run: () => {
     prefs.hidden = prefs.hidden.filter((x) => x !== it.r.rawgId);
     nudge(it.r, 0.04);
     restoreItem(it, i);
@@ -573,8 +544,8 @@ function ratePrompt(it, id) {
   const pop = it.page.querySelector('.feed-desire-pop');
   let rating = 0;
   let status = 'played';
-  const statuses = [['completed', 'Прошёл'], ['played', 'Играл'], ['dropped', 'Бросил']];
-  const seg = h('div', { class: 'seg feed-rate-seg', role: 'radiogroup', 'aria-label': 'Чем закончилось' });
+  const statuses = [['completed', 'Completed'], ['played', 'Played'], ['dropped', 'Dropped']];
+  const seg = h('div', { class: 'seg feed-rate-seg', role: 'radiogroup', 'aria-label': 'How it ended' });
   const paintSeg = () => [...seg.children].forEach((b) => {
     const on = b.dataset.v === status;
     b.classList.toggle('active', on);
@@ -585,20 +556,20 @@ function ratePrompt(it, id) {
   const finish = (saved) => {
     pop.hidden = true;
     removeItem(it);
-    const label = { completed: 'Прошёл', played: 'Играл', dropped: 'Бросил' }[status];
-    if (saved) toast(`«${it.r.title}» — ${label}${rating ? `, ${String(rating / 2).replace('.', ',')}/5` : ''}`, { label: 'Открыть', run: () => S.ctx.onOpen(id) });
-    else toast(`«${it.r.title}» — в библиотеке как «Играл»`, { label: 'Оценить', run: () => S.ctx.onOpen(id) });
+    const label = { completed: 'Completed', played: 'Played', dropped: 'Dropped' }[status];
+    if (saved) toast(`“${it.r.title}” — ${label}${rating ? `, ${rating / 2}/5` : ''}`, { label: 'Open', run: () => S.ctx.onOpen(id) });
+    else toast(`“${it.r.title}” added to your library as Played`, { label: 'Rate', run: () => S.ctx.onOpen(id) });
   };
   pop.replaceChildren(
-    h('div', { class: 'feed-desire-title' }, `Как вам «${it.r.title}»?`),
+    h('div', { class: 'feed-desire-title' }, `How was “${it.r.title}”?`),
     seg,
     h('div', { class: 'feed-rate-stars' }, S.ctx.starInput(0, (v) => { rating = v; })),
     h('div', { class: 'feed-pop-btns' },
-      h('button', { type: 'button', class: 'btn ghost small', onclick: () => finish(false) }, 'Потом'),
+      h('button', { type: 'button', class: 'btn ghost small', onclick: () => finish(false) }, 'Later'),
       h('button', { type: 'button', class: 'btn primary small', onclick: async () => {
         await S.ctx.onRate(id, { status, rating });
         finish(true);
-      } }, 'Сохранить')));
+      } }, 'Save')));
   pop.hidden = false;
 }
 
@@ -642,7 +613,7 @@ function paintUnmute(it) {
   if (!muted) { if (pill) pill.remove(); return; }
   if (!pill) {
     pill = h('button', { type: 'button', class: 'feed-unmute', onclick: (e) => { e.stopPropagation(); toggleSound(true); } },
-      h('span', { class: 'ic', html: ICONS.mute }), 'Включить звук');
+      h('span', { class: 'ic', html: ICONS.mute }), 'Turn on sound');
     it.page.querySelector('.feed-media').after(pill);
   }
 }
@@ -809,7 +780,7 @@ function startYoutube(it, media) {
   const id = it.youtube[0];
   // Без звука запуск разрешён всегда; звук включаем командой, если человек уже нажимал на страницу
   const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&mute=1&controls=0&playsinline=1&loop=1&playlist=${encodeURIComponent(id)}&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
-  f = h('iframe', { class: 'feed-yt', 'data-muted': '1', src, title: `Трейлер: ${it.r.title}`, allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: '', referrerpolicy: 'strict-origin-when-cross-origin', loading: 'eager' });
+  f = h('iframe', { class: 'feed-yt', 'data-muted': '1', src, title: `Trailer: ${it.r.title}`, allow: 'autoplay; encrypted-media; picture-in-picture', allowfullscreen: '', referrerpolicy: 'strict-origin-when-cross-origin', loading: 'eager' });
   f.addEventListener('load', () => {
     // Просим плеер присылать события; ему нужна секунда, чтобы начать слушать команды
     f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: `yt${it.r.rawgId}`, channel: 'widget' }), '*');

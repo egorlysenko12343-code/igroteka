@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Игротека</title>
+<title>gameTrack</title>
 <style>
   html, body { height: 100%; margin: 0; }
   body { display: flex; align-items: center; justify-content: center; background: #101218; color: #e8eaf0;
@@ -18,9 +18,9 @@
 </head>
 <body>
 <div class="box">
-  <h1>Нет подключения к интернету</h1>
-  <p>При первом запуске Игротеке нужен интернет. Дальше она работает и без него.</p>
-  <button id="retry" type="button">Повторить</button>
+  <h1>No internet connection</h1>
+  <p>gameTrack needs the internet the first time it starts. After that it works offline too.</p>
+  <button id="retry" type="button">Try again</button>
 </div>
 <script>
   const to = new URLSearchParams(location.search).get('to');

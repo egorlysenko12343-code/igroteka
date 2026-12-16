@@ -6,17 +6,17 @@ import { analyze, wishInfo } from './profile.js';
 import { faceSvg, DESIRE } from './desire.js';
 import { favTop, TOP_SIZE } from './favorites.js';
 
-const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
+const games = (n) => `${n} ${plural(n, ['game', 'games'])}`;
 
 
 export function renderStats(root, list, { onOpen, cover, profile, actions, favs }) {
   const lib = list.filter((g) => STATUSES[g.status] && STATUSES[g.status].group === 'library');
-  const head = h('div', { class: 'view-head' }, h('h1', {}, 'Статистика'));
+  const head = h('div', { class: 'view-head' }, h('h1', {}, 'Stats'));
 
   if (!list.length) {
     root.replaceChildren(head, h('div', { class: 'empty' },
-      h('div', { class: 'empty-title' }, 'Здесь появятся цифры'),
-      h('p', {}, 'Добавьте несколько игр — и тут будет видно, сколько вы прошли, на каких платформах и как оцениваете игры.')));
+      h('div', { class: 'empty-title' }, 'Your numbers will show up here'),
+      h('p', {}, 'Add a few games and you’ll see how many you’ve finished, on which platforms, and how you rate them.')));
     return;
   }
 
@@ -30,30 +30,30 @@ export function renderStats(root, list, { onOpen, cover, profile, actions, favs 
   const tiles = h('div', { class: 'tiles' },
     h('div', { class: 'tile hero' },
       h('div', { class: 'tile-num' }, completed.length),
-      h('div', { class: 'tile-label' }, `${plural(completed.length, ['игра пройдена', 'игры пройдено', 'игр пройдено'])} всего`)),
-    tile(count('playing'), 'играю сейчас'),
-    tile(dropped, plural(dropped, ['брошена', 'брошено', 'брошено'])),
-    tile(period.length, plural(period.length, ['игра в библиотеке', 'игры в библиотеке', 'игр в библиотеке']), '#/library'),
-    tile(avg ? (avg / 2).toFixed(1).replace('.', ',') : '—', avg ? 'средняя оценка из 5' : 'оценок пока нет'),
-    tile(count('backlog'), 'в бэклоге', '#/backlog'),
-    tile(count('wishlist'), 'в вишлисте', '#/wishlist'));
+      h('div', { class: 'tile-label' }, `${plural(completed.length, ['game completed', 'games completed'])} in total`)),
+    tile(count('playing'), 'playing now'),
+    tile(dropped, 'dropped'),
+    tile(period.length, plural(period.length, ['game in library', 'games in library']), '#/library'),
+    tile(avg ? (avg / 2).toFixed(1) : '—', avg ? 'average rating out of 5' : 'no ratings yet'),
+    tile(count('backlog'), 'in backlog', '#/backlog'),
+    tile(count('wishlist'), 'in wishlist', '#/wishlist'));
 
   const panels = [];
 
   // Платформы
-  const plat = tally(completed, (g) => [g.platform || 'Не указана']);
-  if (plat.length) panels.push(panel('Пройдено по платформам', bars(top(plat, 8), (l, v) => `${l}: ${games(v)}`)));
+  const plat = tally(completed, (g) => [g.platform || 'Not set']);
+  if (plat.length) panels.push(panel('Completed by platform', bars(top(plat, 8), (l, v) => `${l}: ${games(v)}`)));
 
   // Жанры
   const genre = tally(completed, (g) => (g.genres && g.genres.length ? g.genres : []));
-  if (genre.length) panels.push(panel('Любимые жанры', bars(top(genre, 8), (l, v) => `${l}: ${games(v)}`),
-    h('p', { class: 'panel-note' }, 'Среди пройденных. У игры может быть несколько жанров.')));
+  if (genre.length) panels.push(panel('Favorite genres', bars(top(genre, 8), (l, v) => `${l}: ${games(v)}`),
+    h('p', { class: 'panel-note' }, 'Among completed games. A game can have several genres.')));
 
   // Оценки
   if (rated.length) {
     const dist = Array(10).fill(0);
     for (const g of rated) dist[g.rating - 1]++;
-    panels.push(panel('Как вы оцениваете игры', columns(dist.map((v, i) => ({
+    panels.push(panel('How you rate games', columns(dist.map((v, i) => ({
       label: ratingText(i + 1), value: v, tip: `${starsText(i + 1)} (${ratingText(i + 1)}): ${games(v)}`,
     })), { compact: true })));
   }
@@ -71,37 +71,37 @@ export function renderStats(root, list, { onOpen, cover, profile, actions, favs 
         const rank = i + 1;
         if (!g) {
           return h('li', { class: `fav-card vacant rank-${rank}` },
-            h('button', { type: 'button', class: 'fav-hit', onclick: () => favs.pick(rank, ids), 'aria-label': `Выбрать игру на ${rank} место` },
+            h('button', { type: 'button', class: 'fav-hit', onclick: () => favs.pick(rank, ids), 'aria-label': `Choose a game for #${rank}` },
               h('span', { class: 'fav-cover fav-empty' }, h('span', { class: 'fav-rank' }, String(rank)), h('span', { class: 'fav-plus', html: ICONS.plus })),
-              h('span', { class: 'fav-title muted' }, 'Выбрать игру')));
+              h('span', { class: 'fav-title muted' }, 'Choose a game')));
         }
         return h('li', { class: `fav-card rank-${rank}` },
           h('button', {
             type: 'button', class: 'fav-hit',
             onclick: () => (editing ? favs.pick(rank, ids) : onOpen(g.id)),
-            'aria-label': editing ? `${rank} место: ${g.title}. Поставить другую игру` : `${rank} место: ${g.title}`,
+            'aria-label': editing ? `#${rank}: ${g.title}. Put another game here` : `#${rank}: ${g.title}`,
           },
           h('span', { class: 'fav-cover' }, cover(g, 300), h('span', { class: 'fav-rank' }, String(rank))),
           h('span', { class: 'fav-title' }, g.title),
           g.rating ? h('span', { class: 'stars-mini' }, starsText(g.rating)) : h('span', { class: 'muted small' }, STATUSES[g.status].label)),
           editing ? h('div', { class: 'fav-tools' },
-            h('button', { type: 'button', class: 'fav-tool', title: 'Выше', 'aria-label': `Поднять «${g.title}» на ${rank - 1} место`, disabled: rank === 1, html: ICONS.left, onclick: () => favs.move(ids, i, -1) }),
-            h('button', { type: 'button', class: 'fav-tool', title: 'Ниже', 'aria-label': `Опустить «${g.title}» на ${rank + 1} место`, disabled: rank === TOP_SIZE, html: ICONS.right, onclick: () => favs.move(ids, i, 1) }),
-            h('button', { type: 'button', class: 'fav-tool', title: 'Убрать из топа', 'aria-label': `Убрать «${g.title}» из топа`, html: ICONS.close, onclick: () => favs.remove(ids, i) })) : null);
+            h('button', { type: 'button', class: 'fav-tool', title: 'Up', 'aria-label': `Move “${g.title}” up to #${rank - 1}`, disabled: rank === 1, html: ICONS.left, onclick: () => favs.move(ids, i, -1) }),
+            h('button', { type: 'button', class: 'fav-tool', title: 'Down', 'aria-label': `Move “${g.title}” down to #${rank + 1}`, disabled: rank === TOP_SIZE, html: ICONS.right, onclick: () => favs.move(ids, i, 1) }),
+            h('button', { type: 'button', class: 'fav-tool', title: 'Remove from top', 'aria-label': `Remove “${g.title}” from top`, html: ICONS.close, onclick: () => favs.remove(ids, i) })) : null);
       };
       const note = editing
-        ? 'Нажмите на место, чтобы поставить туда игру. Стрелками игры меняются местами, крестик убирает игру из топа.'
+        ? 'Tap a spot to put a game there. Arrows swap places, the cross removes a game from the top.'
         : !ft.manual
-          ? 'Пока это пройденные игры с сердечком и лучшими оценками. Нажмите «Расставить», чтобы самому выбрать игры и места.'
+          ? 'For now these are your completed games with a heart and the best ratings. Press “Arrange” to pick the games and their order yourself.'
           : null;
       panels.unshift(h('section', { class: 'panel wide fav-panel' + (editing ? ' editing' : '') },
         h('div', { class: 'panel-head' },
-          h('h2', {}, 'Любимые игры'),
-          h('button', { type: 'button', class: editing ? 'btn primary small' : 'btn ghost small', onclick: () => favs.toggle(ids, ft.manual) }, editing ? 'Готово' : 'Расставить')),
+          h('h2', {}, 'Favorite games'),
+          h('button', { type: 'button', class: editing ? 'btn primary small' : 'btn ghost small', onclick: () => favs.toggle(ids, ft.manual) }, editing ? 'Done' : 'Arrange')),
         note ? h('p', { class: 'panel-note fav-hint' }, note) : null,
         h('ol', { class: 'fav-top' }, slots.map(slot)),
         ft.rest.length && !editing ? h('div', { class: 'fav-rest' },
-          h('h3', {}, 'Ещё с сердечком'),
+          h('h3', {}, 'Also hearted'),
           h('ol', { class: 'best' },
             ft.rest.map((g) => h('li', {},
               h('button', { type: 'button', class: 'best-row', onclick: () => onOpen(g.id) },
@@ -119,26 +119,26 @@ export function renderStats(root, list, { onOpen, cover, profile, actions, favs 
     const fitScore = new Map(w.fits.map((x) => [x.g.id, x]));
     const warn = new Map(w.warns.map((x) => [x.g.id, x]));
     const order = [...wishGames].sort((a, b) => (b.desire || 0) - (a.desire || 0) || (fitScore.has(b.id) ? 1 : 0) - (fitScore.has(a.id) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6);
-    const facts = [`${games(w.count)} ждут покупки`];
-    if (w.upcoming) facts.push(`${w.upcoming} ещё не ${plural(w.upcoming, ['вышла', 'вышли', 'вышли'])}`);
-    if (w.backlog) facts.push(`и ещё ${games(w.backlog)} в бэклоге`);
-    panels.push(panel('Вишлист',
+    const facts = [`${games(w.count)} waiting to be bought`];
+    if (w.upcoming) facts.push(`${w.upcoming} not out yet`);
+    if (w.backlog) facts.push(`plus ${games(w.backlog)} in the backlog`);
+    panels.push(panel('Wishlist',
       h('p', { class: 'panel-note wish-facts' }, `${facts.join(', ')}.`),
-      w.genres.length && w.genres[0][1] >= 2 ? bars(top(w.genres, 5), (l, v) => `${l}: ${games(v)} в вишлисте`) : null,
+      w.genres.length && w.genres[0][1] >= 2 ? bars(top(w.genres, 5), (l, v) => `${l}: ${games(v)} in wishlist`) : null,
       h('ol', { class: 'best wish-list' },
         order.map((g) => h('li', {},
           h('button', { type: 'button', class: 'best-row', onclick: () => onOpen(g.id) },
             h('span', { class: 'best-cover' }, cover(g, 120)),
             h('span', { class: 'best-title' }, g.title),
             g.desire ? h('span', { class: 'wish-face', title: DESIRE[g.desire].label, html: faceSvg(g.desire, 22) }) : null,
-            fitScore.has(g.id) ? h('span', { class: 'wish-mark good', title: `Под ваш вкус: ${fitScore.get(g.id).pros.slice(0, 3).join(', ')}` }, 'по вкусу')
-              : warn.has(g.id) ? h('span', { class: 'wish-mark bad', title: `Настораживает: ${warn.get(g.id).cons.slice(0, 2).join(', ')}` }, 'под вопросом')
+            fitScore.has(g.id) ? h('span', { class: 'wish-mark good', title: `Fits your taste: ${fitScore.get(g.id).pros.slice(0, 3).join(', ')}` }, 'your taste')
+              : warn.has(g.id) ? h('span', { class: 'wish-mark bad', title: `Doubts: ${warn.get(g.id).cons.slice(0, 2).join(', ')}` }, 'not sure')
               : (g.year ? h('span', { class: 'muted small' }, String(g.year)) : null))))),
-      wishGames.length > order.length ? h('a', { class: 'link-btn small', href: '#/wishlist' }, `Весь вишлист (${wishGames.length}) →`) : null));
+      wishGames.length > order.length ? h('a', { class: 'link-btn small', href: '#/wishlist' }, `Whole wishlist (${wishGames.length}) →`) : null));
   }
 
   if (!panels.length) {
-    panels.push(h('div', { class: 'empty' }, h('p', {}, 'Отметьте игры как пройденные, поставьте оценки и даты — графики появятся здесь.')));
+    panels.push(h('div', { class: 'empty' }, h('p', {}, 'Mark games as completed and rate them — charts will show up here.')));
   }
 
   if (actions) {
@@ -159,13 +159,13 @@ function panel(title, ...body) {
 function tally(list, keys) {
   const m = new Map();
   for (const g of list) for (const k of keys(g)) m.set(k, (m.get(k) || 0) + 1);
-  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'));
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en'));
 }
 
 function top(entries, n) {
   if (entries.length <= n) return entries;
   const rest = entries.slice(n - 1).reduce((s, e) => s + e[1], 0);
-  return [...entries.slice(0, n - 1), ['Другие', rest]];
+  return [...entries.slice(0, n - 1), ['Other', rest]];
 }
 
 // Вертикальные столбики: значение над столбиком, подпись снизу

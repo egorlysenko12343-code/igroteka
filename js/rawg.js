@@ -24,14 +24,16 @@ async function get(path, key, params = {}, signal) {
   return r.json();
 }
 
-const GENRES_RU = {
-  Action: 'Экшен', Adventure: 'Приключения', RPG: 'RPG', Shooter: 'Шутер', Indie: 'Инди',
-  Platformer: 'Платформер', Puzzle: 'Головоломка', Racing: 'Гонки', Strategy: 'Стратегия',
-  Simulation: 'Симулятор', Arcade: 'Аркада', Fighting: 'Файтинг', Sports: 'Спорт',
-  Family: 'Семейные', 'Board Games': 'Настольные', Educational: 'Обучающие', Card: 'Карточные',
-  Casual: 'Казуальные', 'Massively Multiplayer': 'MMO',
+// Жанры показываем как в RAWG (по-английски). Раньше они сохранялись по-русски —
+// GENRES_FROM_RU переводит старые записи обратно.
+export const GENRES_FROM_RU = {
+  'Экшен': 'Action', 'Приключения': 'Adventure', 'Шутер': 'Shooter', 'Инди': 'Indie',
+  'Платформер': 'Platformer', 'Головоломка': 'Puzzle', 'Гонки': 'Racing', 'Стратегия': 'Strategy',
+  'Симулятор': 'Simulation', 'Аркада': 'Arcade', 'Файтинг': 'Fighting', 'Спорт': 'Sports',
+  'Семейные': 'Family', 'Настольные': 'Board Games', 'Обучающие': 'Educational', 'Карточные': 'Card',
+  'Казуальные': 'Casual',
 };
-export const genreRu = (g) => GENRES_RU[g] || g;
+export const genreRu = (g) => (g === 'Massively Multiplayer' ? 'MMO' : g);
 
 function normalize(x) {
   const image = x.background_image || '';

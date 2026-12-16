@@ -1,8 +1,8 @@
 {
-  "name": "Игротека — мои игры",
-  "short_name": "Игротека",
-  "description": "Личный трекер пройденных игр: библиотека, бэклог, вишлист и статистика",
-  "lang": "ru",
+  "name": "gameTrack — my games",
+  "short_name": "gameTrack",
+  "description": "Your personal game tracker: library, backlog, wishlist and stats",
+  "lang": "en",
   "id": "./",
   "start_url": "./#/library",
   "scope": "./",
@@ -15,7 +15,7 @@
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Статистика", "url": "./#/stats" },
-    { "name": "Бэклог", "url": "./#/backlog" }
+    { "name": "Stats", "url": "./#/stats" },
+    { "name": "Backlog", "url": "./#/backlog" }
   ]
 }

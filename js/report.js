@@ -8,7 +8,7 @@ import { faceSvg, DESIRE } from './desire.js';
 import { presetSvg } from './avatars.js';
 import { favTop } from './favorites.js';
 
-const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
+const games = (n) => `${n} ${plural(n, ['game', 'games'])}`;
 const r5 = (r10) => `${ratingText(r10)}/5`;
 // В шрифте PDF нет звёздочки: «4,4★» → «4,4/5»
 const plainStars = (s) => String(s).replace(/(\d+(?:,\d+)?)★/g, '$1/5').replace(/★/g, '');
@@ -20,7 +20,7 @@ const GRID = '#e3e6ec';
 const ACCENT = '#d63d7f';
 const SOFT = '#f3f4f7';
 
-const GROUPS = [['completed', 'Пройдено'], ['played', 'Играл'], ['playing', 'Играю сейчас'], ['shelved', 'Отложено'], ['dropped', 'Брошено'], ['backlog', 'Бэклог — хочу пройти'], ['unlaunched', 'Есть в Steam, не запускались'], ['wishlist', 'Вишлист — хочу купить']];
+const GROUPS = [['completed', 'Completed'], ['played', 'Played'], ['playing', 'Playing now'], ['shelved', 'Shelved'], ['dropped', 'Dropped'], ['backlog', 'Backlog — want to play'], ['unlaunched', 'Owned on Steam, never launched'], ['wishlist', 'Wishlist — want to buy']];
 
 // ---------- Данные отчёта (общие для PDF и Word) ----------
 
@@ -39,13 +39,13 @@ export async function buildModel(list, me) {
     avatar: await avatarPng(me.avatar),
     total: list.length,
     tiles: [
-      ['Пройдено', String(completed.length)],
-      ['Играю сейчас', String(count('playing'))],
-      ['Брошено', String(count('dropped'))],
-      ['В библиотеке', String(lib.length)],
-      ['Средняя оценка', avg ? `${(avg / 2).toFixed(1).replace('.', ',')}/5` : '—'],
-      ['В бэклоге', String(count('backlog'))],
-      ['В вишлисте', String(count('wishlist'))],
+      ['Completed', String(completed.length)],
+      ['Playing now', String(count('playing'))],
+      ['Dropped', String(count('dropped'))],
+      ['In library', String(lib.length)],
+      ['Average rating', avg ? `${(avg / 2).toFixed(1)}/5` : '—'],
+      ['In backlog', String(count('backlog'))],
+      ['In wishlist', String(count('wishlist'))],
     ],
     profile: null,
     wish: null,
@@ -63,19 +63,19 @@ export async function buildModel(list, me) {
       habits: habits(r).map(([k, v]) => [k, plainStars(v)]),
     };
   } else {
-    model.profileNote = 'Портрет игрока появится, когда в списке будет хотя бы 5 сыгранных игр с жанрами — со статусами «Прошёл», «Играл», «Отложил» или «Бросил».';
+    model.profileNote = 'Your player profile appears once you have at least 5 played games with genres — marked Completed, Played, Shelved or Dropped.';
   }
 
   if (w.count || w.backlog) {
     const facts = [];
     const topG = w.genres.filter(([, n]) => n >= 2).slice(0, 3).map(([gn]) => gn.toLowerCase());
-    if (w.count) facts.push(`В вишлисте ${games(w.count)}${topG.length ? ` — больше всего там ${topG.join(', ')}` : ''}.`);
-    if (w.upcoming) facts.push(`${w.upcoming} из них ещё не ${plural(w.upcoming, ['вышла', 'вышли', 'вышли'])}.`);
-    if (w.backlog) facts.push(`В бэклоге ${games(w.backlog)}.`);
+    if (w.count) facts.push(`${games(w.count)} in the wishlist${topG.length ? ` — mostly ${topG.join(', ')}` : ''}.`);
+    if (w.upcoming) facts.push(`${w.upcoming} of them ${w.upcoming === 1 ? 'isn’t' : 'aren’t'} out yet.`);
+    if (w.backlog) facts.push(`${games(w.backlog)} in the backlog.`);
     model.wish = {
       text: facts.join(' '),
-      fits: w.fits.map((x) => [x.g.title, `${whereLabel(x.g)} · есть ${x.pros.slice(0, 3).join(', ')}`]),
-      warns: w.warns.map((x) => [x.g.title, `${whereLabel(x.g)} · есть ${x.cons.slice(0, 2).join(', ')}`]),
+      fits: w.fits.map((x) => [x.g.title, `${whereLabel(x.g)} · has ${x.pros.slice(0, 3).join(', ')}`]),
+      warns: w.warns.map((x) => [x.g.title, `${whereLabel(x.g)} · has ${x.cons.slice(0, 2).join(', ')}`]),
     };
   }
 
@@ -88,21 +88,21 @@ export async function buildModel(list, me) {
       title: x.g.title,
       face: faces[x.g.desire],
       label: DESIRE[x.g.desire].label,
-      why: x.pros.length ? `под ваш вкус: ${x.pros.slice(0, 3).join(', ')}` : '',
+      why: x.pros.length ? `fits your taste: ${x.pros.slice(0, 3).join(', ')}` : '',
     }));
   }
 
   // Графики
   const genre = tally(completed, (g) => g.genres || []);
-  if (genre.length) model.charts.push({ title: 'Жанры пройденных игр', ...barChart(top(genre, 8)) });
-  const plat = tally(completed, (g) => [g.platform || 'Не указана']);
-  if (plat.length) model.charts.push({ title: 'Платформы', ...barChart(top(plat, 6)) });
+  if (genre.length) model.charts.push({ title: 'Genres of completed games', ...barChart(top(genre, 8)) });
+  const plat = tally(completed, (g) => [g.platform || 'Not set']);
+  if (plat.length) model.charts.push({ title: 'Platforms', ...barChart(top(plat, 6)) });
   if (rated.length) {
     const dist = Array(10).fill(0);
     for (const g of rated) dist[g.rating - 1]++;
-    model.charts.push({ title: 'Как вы оцениваете игры', ...columnChart(dist.map((v, i) => [ratingText(i + 1), v])) });
+    model.charts.push({ title: 'How you rate games', ...columnChart(dist.map((v, i) => [ratingText(i + 1), v])) });
   }
-  if (w.genres.length && w.genres[0][1] >= 2) model.charts.push({ title: 'Что лежит в вишлисте', ...barChart(top(w.genres, 6)) });
+  if (w.genres.length && w.genres[0][1] >= 2) model.charts.push({ title: 'What’s in the wishlist', ...barChart(top(w.genres, 6)) });
 
   // Любимые игры: топ-5 в том порядке, который выбрал человек, и остальные с сердечком
   const ft = favTop(lib);
@@ -113,7 +113,7 @@ export async function buildModel(list, me) {
     rest: ft.rest.map(row),
   };
 
-  const byTitle = (a, b) => a.title.localeCompare(b.title, 'ru');
+  const byTitle = (a, b) => a.title.localeCompare(b.title, 'en');
   for (const [st, title] of GROUPS) {
     const gs = list.filter((g) => g.status === st).sort(byTitle);
     if (!gs.length) continue;
@@ -134,12 +134,12 @@ export async function buildModel(list, me) {
 function tally(list, keys) {
   const m = new Map();
   for (const g of list) for (const k of keys(g)) m.set(k, (m.get(k) || 0) + 1);
-  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'));
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en'));
 }
 function top(entries, n) {
   if (entries.length <= n) return entries;
   const rest = entries.slice(n - 1).reduce((s, e) => s + e[1], 0);
-  return [...entries.slice(0, n - 1), ['Другие', rest]];
+  return [...entries.slice(0, n - 1), ['Other', rest]];
 }
 
 // ---------- Картинки графиков (рисуем на холсте) ----------
@@ -273,8 +273,8 @@ export async function makePdf(model) {
   const head = [];
   if (model.avatar) head.push({ image: model.avatar, width: 52, height: 52 });
   head.push({ stack: [
-    { text: model.name ? `Игровой профиль: ${model.name}` : 'Игровой профиль', style: 'h1' },
-    { text: `Игротека · ${model.date} · ${games(model.total)} в списке`, style: 'muted' },
+    { text: model.name ? `Gaming profile: ${model.name}` : 'Gaming profile', style: 'h1' },
+    { text: `gameTrack · ${model.date} · ${games(model.total)} on the list`, style: 'muted' },
   ], width: '*' });
   content.push({ columns: head, columnGap: 14, margin: [0, 0, 0, 16] });
 
@@ -289,7 +289,7 @@ export async function makePdf(model) {
     margin: [-3, 0, -3, 14],
   });
 
-  content.push({ text: 'Портрет игрока', style: 'h2' });
+  content.push({ text: 'Player profile', style: 'h2' });
   if (model.profile) {
     const p = model.profile;
     if (p.type) content.push({ text: p.type, style: 'type' });
@@ -298,11 +298,11 @@ export async function makePdf(model) {
       { text: title, style: 'h3', color },
       items.length
         ? { table: { widths: ['*', 'auto'], body: items.map(([a, b]) => [{ text: a, bold: true }, { text: b, style: 'small', alignment: 'right' }]) }, layout: 'lightHorizontalLines' }
-        : { text: 'Пока не видно.', style: 'muted' },
+        : { text: 'Nothing clear yet.', style: 'muted' },
     ] });
-    content.push({ columns: [list('Что вы цените', p.likes, '#0a8a20'), list('Что отталкивает', p.dislikes, '#c2410c')], columnGap: 20, margin: [0, 6, 0, 10] });
+    content.push({ columns: [list('What you value', p.likes, '#0a8a20'), list('What puts you off', p.dislikes, '#c2410c')], columnGap: 20, margin: [0, 6, 0, 10] });
     if (p.habits.length) {
-      content.push({ text: 'Привычки', style: 'h3' });
+      content.push({ text: 'Habits', style: 'h3' });
       content.push({ table: { widths: [110, '*'], body: p.habits.map(([k, v]) => [{ text: k, style: 'muted' }, { text: v }]) }, layout: 'noBorders', margin: [0, 0, 0, 8] });
     }
   } else {
@@ -311,8 +311,8 @@ export async function makePdf(model) {
 
   if (model.favs) {
     const f = model.favs;
-    content.push({ text: 'Любимые игры', style: 'h2' });
-    if (f.auto) content.push({ text: 'Места расставлены автоматически: пройденные игры с сердечком и лучшими оценками.', style: 'muted', margin: [0, 0, 0, 6] });
+    content.push({ text: 'Favorite games', style: 'h2' });
+    if (f.auto) content.push({ text: 'Ranked automatically: completed games with a heart and the best ratings.', style: 'muted', margin: [0, 0, 0, 6] });
     content.push({
       table: {
         widths: [30, '*', 46, 34],
@@ -327,13 +327,13 @@ export async function makePdf(model) {
       margin: [0, 0, 0, 8],
     });
     if (f.rest.length) {
-      content.push({ text: 'Ещё с сердечком', style: 'h3' });
+      content.push({ text: 'Also hearted', style: 'h3' });
       content.push({ table: { widths: ['*', 46, 34], body: f.rest.map(([t, r, y]) => [t, { text: r, bold: true }, { text: y, style: 'muted' }]) }, layout: 'lightHorizontalLines', margin: [0, 0, 0, 10] });
     }
   }
 
   if (model.wanted) {
-    content.push({ text: 'Самые желанные игры', style: 'h2' });
+    content.push({ text: 'Most wanted games', style: 'h2' });
     content.push({
       table: {
         widths: [26, '*'],
@@ -348,14 +348,14 @@ export async function makePdf(model) {
   }
 
   if (model.wish) {
-    content.push({ text: 'Вишлист и бэклог', style: 'h2' });
+    content.push({ text: 'Wishlist and backlog', style: 'h2' });
     content.push({ text: model.wish.text, margin: [0, 0, 0, 6] });
     const wl = (title, items) => (items.length ? [{ text: title, style: 'h3' }, { ul: items.map(([a, b]) => ({ text: [{ text: a, bold: true }, { text: `  —  ${b}`, color: INK2 }] })), margin: [0, 0, 0, 6] }] : []);
-    content.push(...wl('Скорее всего зайдут', model.wish.fits), ...wl('Могут не зайти', model.wish.warns));
+    content.push(...wl('Likely to click', model.wish.fits), ...wl('Might not click', model.wish.warns));
   }
 
   if (model.charts.length) {
-    content.push({ text: 'Статистика', style: 'h2' });
+    content.push({ text: 'Stats', style: 'h2' });
     for (const ch of model.charts) {
       const width = 500;
       content.push({ stack: [{ text: ch.title, style: 'h3' }, { image: ch.png, width, height: (width * ch.h) / ch.w }], unbreakable: true, margin: [0, 0, 0, 14] });
@@ -363,14 +363,14 @@ export async function makePdf(model) {
   }
 
   if (model.groups.length) {
-    content.push({ text: 'Все игры', style: 'h2', pageBreak: 'before' });
+    content.push({ text: 'All games', style: 'h2', pageBreak: 'before' });
     for (const gr of model.groups) {
       content.push({ text: gr.title, style: 'h3' });
       content.push({
         table: {
           headerRows: 1,
           widths: ['*', 34, 100, 40, 76],
-          body: [['Игра', 'Год', 'Платформа', 'Оценка', 'Дата'].map((t) => ({ text: t, style: 'th' })), ...gr.rows.map((row) => row.map((t, i) => ({ text: t, style: i ? 'td2' : 'td' })))],
+          body: [['Game', 'Year', 'Platform', 'Rating', 'Date'].map((t) => ({ text: t, style: 'th' })), ...gr.rows.map((row) => row.map((t, i) => ({ text: t, style: i ? 'td2' : 'td' })))],
         },
         layout: 'lightHorizontalLines',
         margin: [0, 0, 0, 12],
@@ -379,7 +379,7 @@ export async function makePdf(model) {
   }
 
   const dd = {
-    info: { title: 'Игротека — игровой профиль', creator: 'Игротека' },
+    info: { title: 'gameTrack — gaming profile', creator: 'gameTrack' },
     pageSize: 'A4',
     pageMargins: [40, 40, 40, 44],
     defaultStyle: { font: 'Roboto', fontSize: 10, color: INK, lineHeight: 1.25 },
@@ -436,12 +436,12 @@ export async function makeDocx(model) {
   });
 
   const ch = [];
-  const title = model.name ? `Игровой профиль: ${model.name}` : 'Игровой профиль';
+  const title = model.name ? `Gaming profile: ${model.name}` : 'Gaming profile';
   ch.push(new D.Paragraph({ heading: D.HeadingLevel.TITLE, spacing: { after: 80 }, children: [
     ...(model.avatar ? [img(model.avatar, 56, 56), new D.TextRun({ text: '  ' })] : []),
     new D.TextRun({ text: title }),
   ] }));
-  ch.push(P(`Игротека · ${model.date} · ${games(model.total)} в списке`, { color: INK2, after: 240 }));
+  ch.push(P(`gameTrack · ${model.date} · ${games(model.total)} on the list`, { color: INK2, after: 240 }));
 
   const tileCell = ([label, value], i) => cell([
     new D.Paragraph({ children: [new D.TextRun({ text: value, bold: true, size: i === 0 ? 44 : 32, color: i === 0 ? hx(ACCENT) : hx(INK) })] }),
@@ -450,20 +450,20 @@ export async function makeDocx(model) {
   const t = model.tiles.map(tileCell);
   ch.push(table([t.slice(0, 4), [...t.slice(4), cell('')]], { borders: { ...noBorders, insideHorizontal: { style: D.BorderStyle.SINGLE, size: 24, color: 'FFFFFF' }, insideVertical: { style: D.BorderStyle.SINGLE, size: 24, color: 'FFFFFF' } } }));
 
-  ch.push(H('Портрет игрока', D.HeadingLevel.HEADING_1));
+  ch.push(H('Player profile', D.HeadingLevel.HEADING_1));
   if (model.profile) {
     const p = model.profile;
     if (p.type) ch.push(P(p.type, { bold: true, color: ACCENT }));
     for (const t of p.summary) ch.push(P(t, { size: 24, after: 140 }));
     const pairList = (head, items) => {
       ch.push(H(head, D.HeadingLevel.HEADING_2));
-      if (!items.length) { ch.push(P('Пока не видно.', { color: INK2 })); return; }
+      if (!items.length) { ch.push(P('Nothing clear yet.', { color: INK2 })); return; }
       ch.push(table(items.map(([a, b]) => [cell(a, { bold: true }), cell(b, { color: INK2, align: D.AlignmentType.RIGHT, size: 18 })])));
     };
-    pairList('Что вы цените', p.likes);
-    pairList('Что отталкивает', p.dislikes);
+    pairList('What you value', p.likes);
+    pairList('What puts you off', p.dislikes);
     if (p.habits.length) {
-      ch.push(H('Привычки', D.HeadingLevel.HEADING_2));
+      ch.push(H('Habits', D.HeadingLevel.HEADING_2));
       ch.push(table(p.habits.map(([k, v]) => [cell(k, { color: INK2, width: 2200 }), cell(v)]), { borders: noBorders, widths: [2200, 7000] }));
     }
   } else {
@@ -472,8 +472,8 @@ export async function makeDocx(model) {
 
   if (model.favs) {
     const f = model.favs;
-    ch.push(H('Любимые игры', D.HeadingLevel.HEADING_1));
-    if (f.auto) ch.push(P('Места расставлены автоматически: пройденные игры с сердечком и лучшими оценками.', { color: INK2 }));
+    ch.push(H('Favorite games', D.HeadingLevel.HEADING_1));
+    if (f.auto) ch.push(P('Ranked automatically: completed games with a heart and the best ratings.', { color: INK2 }));
     ch.push(table(f.top.map(([n, tt, r, y]) => [
       cell(String(n), { bold: true, size: 36, color: n === 1 ? '#d18a00' : ACCENT, width: 700, align: D.AlignmentType.CENTER, fill: n === 1 ? '#fff6dd' : SOFT }),
       cell(tt, { bold: true, size: 26, fill: n === 1 ? '#fff6dd' : SOFT }),
@@ -481,13 +481,13 @@ export async function makeDocx(model) {
       cell(y, { color: INK2, width: 900, fill: n === 1 ? '#fff6dd' : SOFT }),
     ]), { widths: [700, 6600, 1000, 900], borders: { ...noBorders, insideHorizontal: { style: D.BorderStyle.SINGLE, size: 12, color: 'FFFFFF' } } }));
     if (f.rest.length) {
-      ch.push(H('Ещё с сердечком', D.HeadingLevel.HEADING_2));
+      ch.push(H('Also hearted', D.HeadingLevel.HEADING_2));
       ch.push(table(f.rest.map(([tt, r, y]) => [cell(tt), cell(r, { bold: true, width: 1000 }), cell(y, { color: INK2, width: 900 })]), { widths: [7300, 1000, 900] }));
     }
   }
 
   if (model.wanted) {
-    ch.push(H('Самые желанные игры', D.HeadingLevel.HEADING_1));
+    ch.push(H('Most wanted games', D.HeadingLevel.HEADING_1));
     ch.push(table(model.wanted.map((x, i) => [
       cell(x.face ? [new D.Paragraph({ children: [img(x.face, 26, 26)] })] : `${i + 1}.`, { width: 700 }),
       cell([
@@ -498,19 +498,19 @@ export async function makeDocx(model) {
   }
 
   if (model.wish) {
-    ch.push(H('Вишлист и бэклог', D.HeadingLevel.HEADING_1));
+    ch.push(H('Wishlist and backlog', D.HeadingLevel.HEADING_1));
     ch.push(P(model.wish.text));
     const bullets = (head, items) => {
       if (!items.length) return;
       ch.push(H(head, D.HeadingLevel.HEADING_2));
       for (const [a, b] of items) ch.push(new D.Paragraph({ bullet: { level: 0 }, children: [new D.TextRun({ text: a, bold: true }), new D.TextRun({ text: ` — ${b}`, color: hx(INK2) })] }));
     };
-    bullets('Скорее всего зайдут', model.wish.fits);
-    bullets('Могут не зайти', model.wish.warns);
+    bullets('Likely to click', model.wish.fits);
+    bullets('Might not click', model.wish.warns);
   }
 
   if (model.charts.length) {
-    ch.push(H('Статистика', D.HeadingLevel.HEADING_1));
+    ch.push(H('Stats', D.HeadingLevel.HEADING_1));
     for (const c of model.charts) {
       ch.push(H(c.title, D.HeadingLevel.HEADING_2));
       const width = 600;
@@ -519,18 +519,18 @@ export async function makeDocx(model) {
   }
 
   if (model.groups.length) {
-    ch.push(new D.Paragraph({ pageBreakBefore: true, heading: D.HeadingLevel.HEADING_1, spacing: { after: 120 }, children: [new D.TextRun({ text: 'Все игры' })] }));
+    ch.push(new D.Paragraph({ pageBreakBefore: true, heading: D.HeadingLevel.HEADING_1, spacing: { after: 120 }, children: [new D.TextRun({ text: 'All games' })] }));
     const widths = [4300, 700, 2100, 900, 1400];
     for (const gr of model.groups) {
       ch.push(H(gr.title, D.HeadingLevel.HEADING_2));
-      const headerRow = { header: true, cells: ['Игра', 'Год', 'Платформа', 'Оценка', 'Дата'].map((x, i) => cell(x, { bold: true, color: INK2, size: 18, width: widths[i] })) };
+      const headerRow = { header: true, cells: ['Game', 'Year', 'Platform', 'Rating', 'Date'].map((x, i) => cell(x, { bold: true, color: INK2, size: 18, width: widths[i] })) };
       ch.push(table([headerRow, ...gr.rows.map((row) => row.map((x, i) => cell(x, { size: i ? 18 : 20, color: i ? INK2 : INK, width: widths[i] })))], { widths }));
     }
   }
 
   const doc = new D.Document({
-    creator: 'Игротека',
-    title: 'Игротека — игровой профиль',
+    creator: 'gameTrack',
+    title: 'gameTrack — gaming profile',
     styles: {
       default: { document: { run: { font: 'Calibri', size: 21, color: hx(INK) } } },
       paragraphStyles: [
@@ -545,5 +545,5 @@ export async function makeDocx(model) {
 }
 
 export function reportName(ext) {
-  return `igroteka-report-${todayISO()}.${ext}`;
+  return `gametrack-report-${todayISO()}.${ext}`;
 }

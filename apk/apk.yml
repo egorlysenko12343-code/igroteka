@@ -120,8 +120,8 @@ jobs:
           if [ -f out/igroteka-setup.exe ]; then files+=(out/igroteka-setup.exe); else echo "::warning::Установщик для Windows не собрался — в этом выпуске только APK"; fi
           gh release create "v1.0.${{ github.run_number }}" "${files[@]}" \
             --repo "${{ github.repository }}" \
-            --title "Игротека 1.0.${{ github.run_number }}" \
-            --notes "igroteka.apk — для телефона на Android, igroteka-setup.exe — для компьютера с Windows." \
+            --title "gameTrack 1.0.${{ github.run_number }}" \
+            --notes "igroteka.apk — for Android phones, igroteka-setup.exe — for Windows PCs." \
             --latest
 
   keepalive:

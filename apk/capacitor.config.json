@@ -1,6 +1,6 @@
 {
   "appId": "com.igroteka.app",
-  "appName": "Игротека",
+  "appName": "gameTrack",
   "webDir": "www",
   "backgroundColor": "#101218",
   "android": {

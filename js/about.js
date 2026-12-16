@@ -68,8 +68,7 @@ export function developerOf(g) {
   return (g.developers || []).slice(0, 2).join(', ');
 }
 
-const TIERS = { Mighty: 'Могучая', Strong: 'Сильная', Fair: 'Средняя', Weak: 'Слабая' };
-export const tierRu = (t) => TIERS[t] || t || '';
+export const tierRu = (t) => t || ''; // Mighty, Strong, Fair, Weak — как на OpenCritic
 export const ocTone = (oc) => (oc.score >= 75 ? 'good' : oc.score >= 67 ? 'mixed' : 'bad'); // Mighty и Strong — хорошо
 export const blTone = (bl) => (bl.rating >= 3.8 ? 'good' : bl.rating >= 3 ? 'mixed' : 'bad');
 export const blPage = (bl) => `https://backloggd.com/games/${encodeURIComponent(bl.slug)}/`;

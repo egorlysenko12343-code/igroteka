@@ -34,14 +34,14 @@ export const sync = {
       });
     } catch (e) {
       this.state = 'error';
-      this.error = 'Не удалось подключиться к Supabase. Проверьте адрес проекта и ключ.';
+      this.error = 'Couldn’t connect to Supabase. Check the project URL and key.';
       this.emit();
       return;
     }
     this.lastSyncAt = (await store.metaGet('lastSyncAt')) || null;
     // Вернулись по ссылке из письма: запоминаем, что это было, до разбора ссылки
     const params = new URLSearchParams(location.search);
-    if (params.get('error_description')) this.notice = `Вход не удался: ${params.get('error_description')}`;
+    if (params.get('error_description')) this.notice = `Sign-in failed: ${params.get('error_description')}`;
     if (params.get('reset')) this.recovery = true;
     const cameBack = params.has('code');
     client.auth.onAuthStateChange((event, session) => {
@@ -59,7 +59,7 @@ export const sync = {
       this.user = (data && data.session && data.session.user) || null;
     } catch { this.user = null; }
     cleanAuthUrl();
-    if (cameBack && this.user && !this.recovery) this.notice = `Вы вошли как ${this.user.email}`;
+    if (cameBack && this.user && !this.recovery) this.notice = `Signed in as ${this.user.email}`;
     this.state = this.user ? 'idle' : 'signedout';
     this.emit();
     if (this.user) this.run();
@@ -275,14 +275,14 @@ function explain(e) {
   const msg = String((e && (e.message || e.error_description)) || e || '');
   const code = e && e.code;
   if (code === '42P01' || code === 'PGRST205' || /relation .* does not exist|Could not find the table/i.test(msg)) {
-    return 'Сервер синхронизации настроен не до конца: нет таблицы для игр (шаг 3 инструкции, файл supabase.sql).';
+    return 'The sync server isn’t fully set up: the games table is missing (step 3 of the setup guide, file supabase.sql).';
   }
   if (code === '42501' || /permission denied|row-level security/i.test(msg)) {
-    return 'Сервер не даёт записать данные. Выполните supabase.sql ещё раз (шаг 3 инструкции).';
+    return 'The server won’t accept writes. Run supabase.sql again (step 3 of the setup guide).';
   }
-  if (/JWT|token|401/i.test(msg)) return 'Сессия устарела. Выйдите и войдите снова.';
+  if (/JWT|token|401/i.test(msg)) return 'Your session expired. Sign out and sign in again.';
   if (/fetch|network|Failed/i.test(msg)) {
-    return 'Не получилось связаться с сервером. Изменения сохранены на устройстве и отправятся, когда связь появится.';
+    return 'Couldn’t reach the server. Your changes are saved on this device and will sync when you’re back online.';
   }
-  return msg || 'Неизвестная ошибка синхронизации';
+  return msg || 'Unknown sync error';
 }

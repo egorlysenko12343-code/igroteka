@@ -101,52 +101,51 @@ const ORGS = [
   [/sxsw/i, 'SXSW Gaming Awards'],
   [/new york game award/i, 'New York Game Awards'],
   [/german computer game award|deutscher computerspielpreis/i, 'Deutscher Computerspielpreis'],
-  [/hugo award/i, 'Премия «Хьюго»'],
-  [/nebula award/i, 'Премия «Небьюла»'],
+  [/hugo award/i, 'Hugo Award'],
+  [/nebula award/i, 'Nebula Award'],
   [/titanium award/i, 'Titanium Awards'],
   [/pégase|pegase/i, 'Pégase'],
 ];
 
 const CATEGORIES = [
-  [/ultimate game of the year|game of the year/i, 'Игра года'],
-  [/best game/i, 'Лучшая игра'],
-  [/most anticipated/i, 'Самая ожидаемая игра'],
-  [/narrative|story|writing/i, 'Лучший сюжет'],
-  [/game direction/i, 'Лучшая режиссура'],
-  [/art direction|artistic|visual|graphics/i, 'Лучший визуальный стиль'],
-  [/audio design|sound design/i, 'Лучший звук'],
-  [/design/i, 'Лучший геймдизайн'],
-  [/score|music|soundtrack/i, 'Лучшая музыка'],
-  [/audio|sound/i, 'Лучший звук'],
-  [/debut/i, 'Лучший дебют'],
-  [/indie|independent/i, 'Лучшая инди-игра'],
-  [/action[- ]adventure/i, 'Лучший экшен-адвенчур'],
-  [/action/i, 'Лучший экшен'],
-  [/role[- ]playing|\brpg\b/i, 'Лучшая ролевая игра'],
-  [/strategy/i, 'Лучшая стратегия'],
-  [/family/i, 'Лучшая семейная игра'],
-  [/multiplayer/i, 'Лучший мультиплеер'],
-  [/innovation|technolog/i, 'Инновации'],
-  [/supporting role/i, 'Актёр второго плана'],
-  [/perform/i, 'Лучшая актёрская работа'],
-  [/ongoing|community support|evolving/i, 'Лучшая поддержка игры'],
-  [/audience|player'?s'? voice|players' choice/i, 'Приз зрителей'],
-  [/new intellectual property|original property/i, 'Лучшая новая вселенная'],
-  [/impact/i, 'Игра со смыслом'],
+  [/ultimate game of the year|game of the year/i, 'Game of the Year'],
+  [/best game/i, 'Best Game'],
+  [/most anticipated/i, 'Most Anticipated Game'],
+  [/narrative|story|writing/i, 'Best Narrative'],
+  [/game direction/i, 'Best Game Direction'],
+  [/art direction|artistic|visual|graphics/i, 'Best Art Direction'],
+  [/audio design|sound design/i, 'Best Audio Design'],
+  [/design/i, 'Best Game Design'],
+  [/score|music|soundtrack/i, 'Best Score and Music'],
+  [/audio|sound/i, 'Best Audio'],
+  [/debut/i, 'Best Debut'],
+  [/indie|independent/i, 'Best Independent Game'],
+  [/action[- ]adventure/i, 'Best Action/Adventure'],
+  [/action/i, 'Best Action'],
+  [/role[- ]playing|\brpg\b/i, 'Best RPG'],
+  [/strategy/i, 'Best Strategy'],
+  [/family/i, 'Best Family Game'],
+  [/multiplayer/i, 'Best Multiplayer'],
+  [/innovation|technolog/i, 'Innovation'],
+  [/supporting role/i, 'Best Supporting Performance'],
+  [/perform/i, 'Best Performance'],
+  [/ongoing|community support|evolving/i, 'Best Ongoing Game'],
+  [/audience|player'?s'? voice|players' choice/i, 'Players’ Voice'],
+  [/new intellectual property|original property/i, 'Best New IP'],
+  [/impact/i, 'Games for Impact'],
 ];
 
 const RU_CATEGORIES = [
-  [/игр[уа] года/i, 'Игра года'],
-  [/лучшую игру|лучшая игра/i, 'Лучшая игра'],
-  [/игровой дизайн|геймдизайн/i, 'Лучший геймдизайн'],
-  [/сюжет|повествован|сценари/i, 'Лучший сюжет'],
-  [/музык|саундтрек/i, 'Лучшая музыка'],
-  [/звук/i, 'Лучший звук'],
-  [/художествен|визуальн/i, 'Лучший визуальный стиль'],
-  [/дебют/i, 'Лучший дебют'],
+  [/игр[уа] года/i, 'Game of the Year'],
+  [/лучшую игру|лучшая игра/i, 'Best Game'],
+  [/игровой дизайн|геймдизайн/i, 'Best Game Design'],
+  [/сюжет|повествован|сценари/i, 'Best Narrative'],
+  [/музык|саундтрек/i, 'Best Score and Music'],
+  [/звук/i, 'Best Audio'],
+  [/художествен|визуальн/i, 'Best Art Direction'],
+  [/дебют/i, 'Best Debut'],
 ];
 
-const hasCyr = (s) => /[а-яё]/i.test(s || '');
 
 export function awardName(en, ru) {
   const label = en || ru || '';
@@ -156,12 +155,11 @@ export function awardName(en, ru) {
     const m = /(?:\bfor\b|\s[-–—\u2212]\s|:)\s*(.+)$/i.exec(en || '');
     const raw = m ? m[1].trim() : '';
     const cat = CATEGORIES.find(([re]) => re.test(raw)) || (!en && RU_CATEGORIES.find(([re]) => re.test(ru || '')));
-    if (cat) return `${org[1]} — «${cat[1]}»`;
-    if (hasCyr(ru)) return ru;
-    if (raw) return `${org[1]} — «${raw}»`;
+    if (cat) return `${org[1]} — ${cat[1]}`;
+    if (raw) return `${org[1]} — ${raw}`;
     return org[1];
   }
-  return hasCyr(ru) ? ru : label;
+  return en || label;
 }
 
 const SPARQL = 'https://query.wikidata.org/sparql';
@@ -428,11 +426,22 @@ export async function refreshArt({ ids = null, onProgress = () => {} } = {}) {
 // ---------- Подписи ----------
 
 export function countText(n) {
-  if (n >= 1e6) return `${String(Math.round(n / 1e5) / 10).replace('.', ',')} млн`;
-  if (n >= 1e4) return `${Math.round(n / 1e3)} тыс.`;
-  if (n >= 1e3) return `${String(Math.round(n / 100) / 10).replace('.', ',')} тыс.`;
+  if (n >= 1e6) return `${Math.round(n / 1e5) / 10}M`;
+  if (n >= 1e4) return `${Math.round(n / 1e3)}K`;
+  if (n >= 1e3) return `${Math.round(n / 100) / 10}K`;
   return String(n);
 }
 
 // Цвет как в Steam: положительные — синие, смешанные — жёлтые, отрицательные — красные
+// Подпись отзывов Steam по-английски: по числу из Steam (1–9), а старые русские подписи переводим
+const STEAM_LABELS = ['', 'Overwhelmingly Negative', 'Very Negative', 'Negative', 'Mostly Negative', 'Mixed', 'Mostly Positive', 'Positive', 'Very Positive', 'Overwhelmingly Positive'];
+const STEAM_RU = { 'крайне отрицательные': 1, 'очень отрицательные': 2, 'отрицательные': 3, 'в основном отрицательные': 4, 'смешанные': 5, 'в основном положительные': 6, 'положительные': 7, 'очень положительные': 8, 'крайне положительные': 9 };
+export function steamLabel(r) {
+  if (!r) return '';
+  if (r.score >= 1 && r.score <= 9) return STEAM_LABELS[r.score];
+  const ru = STEAM_RU[String(r.label || '').toLowerCase()];
+  if (ru) return STEAM_LABELS[ru];
+  return /[а-яё]/i.test(r.label || '') ? '' : (r.label || '');
+}
+
 export const reviewTone = (r) => (!r || r.score == null ? 'mixed' : r.score >= 7 ? 'good' : r.score >= 5 ? 'mixed' : 'bad');

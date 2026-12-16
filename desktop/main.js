@@ -71,7 +71,7 @@ function createWindow(url) {
     minWidth: 380,
     minHeight: 560,
     show: false,
-    title: 'Игротека',
+    title: 'gameTrack',
     backgroundColor: '#101218',
     icon: path.join(__dirname, 'icon.png'),
     // Трейлеры в подборке играют сразу со звуком, если звук включён

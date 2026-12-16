@@ -65,8 +65,8 @@ Deno.serve(async (req) => {
   for (const cc of ['us', 'de', 'ru']) {
     let r: Response;
     try {
-      r = await fetch(`${Deno.env.get('STEAM_STORE_BASE') ?? 'https://store.steampowered.com'}/api/appdetails?appids=${appid}&l=russian&cc=${cc}`, {
-        headers: { 'Accept-Language': 'ru-RU,ru;q=0.9', 'User-Agent': 'Mozilla/5.0 (Igroteka game-info)' },
+      r = await fetch(`${Deno.env.get('STEAM_STORE_BASE') ?? 'https://store.steampowered.com'}/api/appdetails?appids=${appid}&l=english&cc=${cc}`, {
+        headers: { 'Accept-Language': 'en-US,en;q=0.9', 'User-Agent': 'Mozilla/5.0 (Igroteka game-info)' },
       });
     } catch (e) {
       failure = `steam unreachable: ${e}`;
@@ -118,7 +118,7 @@ async function steamItems(list: unknown): Promise<{ items: Record<string, any> }
   if (!ids.length) return { items };
   const input = {
     ids: ids.map((appid) => ({ appid })),
-    context: { language: 'russian', country_code: 'US' },
+    context: { language: 'english', country_code: 'US' },
     data_request: { include_assets: true, include_reviews: true },
   };
   const url = `${Deno.env.get('STEAM_API_BASE') ?? 'https://api.steampowered.com'}/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(JSON.stringify(input))}`;

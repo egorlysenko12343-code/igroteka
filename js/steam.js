@@ -15,16 +15,16 @@ export class SteamError extends Error {
 }
 
 export const STEAM_ERRORS = {
-  NOT_SIGNED: 'Сначала войдите в аккаунт — синхронизация со Steam работает через него.',
-  AUTH: 'Сервер не пустил: войдите в аккаунт заново.',
-  OLD_FUNCTION: 'В Supabase старая версия функции game-info. Обновите её по шагу 10 инструкции.',
-  NO_KEY: 'В Supabase не задан ключ Steam. Добавьте секрет STEAM_API_KEY по шагу 10 инструкции.',
-  BAD_KEY: 'Steam не принял ключ из секрета STEAM_API_KEY. Скопируйте его заново со страницы steamcommunity.com/dev/apikey — 32 знака, без пробелов и кавычек.',
-  NOT_FOUND: 'Такой профиль Steam не нашёлся. Откройте свой профиль в Steam и скопируйте ссылку из адресной строки целиком.',
-  PRIVATE: 'Steam скрывает ваши игры. Откройте в Steam «Настройки приватности» и сделайте «Сведения об играх» открытыми.',
-  PLAYTIME_HIDDEN: 'Steam скрывает время в играх, поэтому не понять, во что вы играли. В «Настройках приватности» Steam снимите галочку, которая скрывает общее время в играх, и нажмите «Обновить».',
-  NETWORK: 'Не получилось связаться с сервером. Если интернет есть, проверьте, что в Supabase есть функция с именем game-info (шаг 10 инструкции).',
-  STEAM: 'Steam ответил ошибкой. Попробуйте ещё раз через минуту.',
+  NOT_SIGNED: 'Sign in to your account first — Steam sync works through it.',
+  AUTH: 'The server refused access. Please sign in again.',
+  OLD_FUNCTION: 'Supabase has an old version of the game-info function. Update it (step 10 of the setup guide).',
+  NO_KEY: 'No Steam key in Supabase. Add the STEAM_API_KEY secret (step 10 of the setup guide).',
+  BAD_KEY: 'Steam rejected the key in the STEAM_API_KEY secret. Copy it again from steamcommunity.com/dev/apikey — 32 characters, no spaces or quotes.',
+  NOT_FOUND: 'Couldn’t find that Steam profile. Open your profile in Steam and copy the whole link from the address bar.',
+  PRIVATE: 'Steam is hiding your games. In Steam, open Privacy Settings and set “Game details” to Public.',
+  PLAYTIME_HIDDEN: 'Steam is hiding your playtime, so there’s no way to tell what you’ve played. In Steam’s Privacy Settings, uncheck the option that hides total playtime, then press Refresh.',
+  NETWORK: 'Couldn’t reach the server. If you’re online, check that Supabase has a function named game-info (step 10 of the setup guide).',
+  STEAM: 'Steam returned an error. Try again in a minute.',
 };
 export const steamErrorText = (e) => STEAM_ERRORS[(e && e.code) || 'STEAM'] || STEAM_ERRORS.STEAM;
 
@@ -110,13 +110,13 @@ export function syncSteam(profile, deps, onProgress = () => {}) {
 async function doSync(profile, deps, onProgress) {
   const link = String(profile || '').trim();
   if (!link) throw new SteamError('NOT_FOUND');
-  onProgress('Загружаю список игр из Steam…');
+  onProgress('Loading your Steam library…');
   const lib = await call({ action: 'steam-library', profile: link });
   // Если Steam прячет время в играх, все игры выглядели бы незапущенными — лучше сказать об этом
   if (lib.games.length >= 5 && lib.games.every((g) => !g.minutes)) throw new SteamError('PLAYTIME_HIDDEN');
   await rememberProfile(link);
 
-  onProgress('Сверяю со списком в Игротеке…');
+  onProgress('Matching with your gameTrack library…');
   await sync.settle(); // сначала забираем с сервера то, что добавлено на других устройствах
   await deps.beforeMatch();
 
@@ -142,7 +142,7 @@ async function doSync(profile, deps, onProgress) {
     else need.push(g);
   }
   for (let i = 0; i < need.length; i += 30) {
-    onProgress(`Проверяю достижения: ${i} из ${need.length}…`);
+    onProgress(`Checking achievements: ${i} of ${need.length}…`);
     const part = need.slice(i, i + 30);
     const res = await call({ action: 'steam-achievements', steamid: lib.steamid, appids: part.map((x) => x.appid) });
     for (const x of part) {
@@ -189,7 +189,7 @@ async function doSync(profile, deps, onProgress) {
     if (changed) toSave.push(next);
   }
   for (let i = 0; i < toSave.length; i += 200) {
-    onProgress(`Сохраняю: ${Math.min(i + 200, toSave.length)} из ${toSave.length}…`);
+    onProgress(`Saving: ${Math.min(i + 200, toSave.length)} of ${toSave.length}…`);
     await store.saveMany(toSave.slice(i, i + 200));
   }
   if (toSave.length) sync.schedule();

@@ -37,13 +37,9 @@ export function uid() {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 }
 
-// plural(5, ['игра', 'игры', 'игр']) → 'игр'
+// plural(5, ['game', 'games']) → 'games'
 export function plural(n, forms) {
-  const a = Math.abs(n) % 100, b = a % 10;
-  if (a > 10 && a < 20) return forms[2];
-  if (b > 1 && b < 5) return forms[1];
-  if (b === 1) return forms[0];
-  return forms[2];
+  return Math.abs(n) === 1 ? forms[0] : forms[1];
 }
 
 export function debounce(fn, ms) {
@@ -57,7 +53,7 @@ export function fmtDate(iso, opts = { day: 'numeric', month: 'short', year: 'num
   if (!iso) return '';
   const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso);
   if (isNaN(d)) return '';
-  return d.toLocaleDateString('ru-RU', opts).replace(' г.', '');
+  return d.toLocaleDateString('en-US', opts);
 }
 
 export function todayISO() {
@@ -74,7 +70,7 @@ export function hashHue(s) {
 }
 
 // Оценка хранится числом 0–10 (половинки звёзд), показываем как 0–5
-export const ratingText = (r) => (r ? String(r / 2).replace('.', ',') : '');
+export const ratingText = (r) => (r ? String(r / 2) : '');
 export const starsText = (r) => (r ? '★'.repeat(Math.floor(r / 2)) + (r % 2 ? '½' : '') : '');
 
 export function download(filename, content, type) {
@@ -99,7 +95,7 @@ export async function saveFile(filename, blob) {
       r.readAsDataURL(blob);
     });
     const { uri } = await cap.Plugins.Filesystem.writeFile({ path: filename, data, directory: 'CACHE' });
-    await cap.Plugins.Share.share({ title: filename, files: [uri], dialogTitle: 'Сохранить или отправить' });
+    await cap.Plugins.Share.share({ title: filename, files: [uri], dialogTitle: 'Save or share' });
     return;
   }
   download(filename, blob);
