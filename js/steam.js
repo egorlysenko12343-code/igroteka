@@ -1,462 +1,215 @@
-// Импорт библиотеки Steam: что есть, сколько часов, какие игры, похоже, пройдены.
-// Steam опрашивает функция steam в Supabase (браузеру Steam напрямую не отвечает).
+// Синхронизация со Steam: вставили ссылку на профиль — игры, статусы и обложки подтягиваются сами.
+// Список игр отдаёт только Steam API с ключом, поэтому запросы идут через функцию game-info в Supabase:
+// ключ лежит там в секрете STEAM_API_KEY и в приложение не попадает.
 
 import * as store from './store.js';
-import { STATUSES } from './store.js';
 import { sync } from './sync.js';
-import { $, h, plural, fmtDate, ICONS, toast } from './util.js';
+import { findSame } from './match.js';
 
-let deps = null; // помощники из app.js: newGame, rawgKey, enqueueEnrich, enrichState, openEditor
-export function setupSteam(d) { deps = d; }
-
-// ---------- Запросы к функции ----------
+const FN = 'game-info';
+const ACH_CACHE = 'igroteka.steamAch';
+const AUTO_EVERY = 12 * 60 * 60 * 1000; // сама обновляется не чаще, чем раз в 12 часов
 
 export class SteamError extends Error {
-  constructor(code, detail) { super(code); this.code = code; this.detail = detail || ''; }
+  constructor(code, detail = '') { super(code); this.code = code; this.detail = detail; }
 }
 
+export const STEAM_ERRORS = {
+  NOT_SIGNED: 'Сначала войдите в аккаунт — синхронизация со Steam работает через него.',
+  AUTH: 'Сервер не пустил: войдите в аккаунт заново.',
+  OLD_FUNCTION: 'В Supabase старая версия функции game-info. Обновите её по шагу 10 инструкции.',
+  NO_KEY: 'В Supabase не задан ключ Steam. Добавьте секрет STEAM_API_KEY по шагу 10 инструкции.',
+  BAD_KEY: 'Steam не принял ключ из секрета STEAM_API_KEY. Скопируйте его заново со страницы steamcommunity.com/dev/apikey — 32 знака, без пробелов и кавычек.',
+  NOT_FOUND: 'Такой профиль Steam не нашёлся. Откройте свой профиль в Steam и скопируйте ссылку из адресной строки целиком.',
+  PRIVATE: 'Steam скрывает ваши игры. Откройте в Steam «Настройки приватности» и сделайте «Сведения об играх» открытыми.',
+  PLAYTIME_HIDDEN: 'Steam скрывает время в играх, поэтому не понять, во что вы играли. В «Настройках приватности» Steam снимите галочку, которая скрывает общее время в играх, и нажмите «Обновить».',
+  NETWORK: 'Не получилось связаться с сервером. Проверьте интернет.',
+  STEAM: 'Steam ответил ошибкой. Попробуйте ещё раз через минуту.',
+};
+export const steamErrorText = (e) => STEAM_ERRORS[(e && e.code) || 'STEAM'] || STEAM_ERRORS.STEAM;
+
 async function call(body) {
-  let res;
-  try { res = await sync.invoke('steam', body); } catch (e) { throw new SteamError('NETWORK', e && e.message); }
-  const { data, error } = res || {};
-  if (error) {
-    const status = error.context && error.context.status;
-    if (status === 0 && /not configured/.test(error.message || '')) throw new SteamError('NO_SYNC');
-    if (status === 404) throw new SteamError('NO_FUNCTION');
+  if (!sync.configured || !sync.user) throw new SteamError('NOT_SIGNED');
+  let data;
+  try {
+    data = await sync.callFunction(FN, body);
+  } catch (e) {
+    const res = e && e.context;
+    const status = res && res.status;
+    let payload = null;
+    try { payload = res && typeof res.json === 'function' ? await res.json() : null; } catch { /* не JSON */ }
+    if (payload && payload.error === 'bad appid') throw new SteamError('OLD_FUNCTION');
+    if (payload && STEAM_ERRORS[payload.error]) throw new SteamError(payload.error, payload.detail);
     if (status === 401) throw new SteamError('AUTH');
-    throw new SteamError('NETWORK', error.message);
+    if (status === 404) throw new SteamError('OLD_FUNCTION');
+    throw new SteamError('NETWORK', e && e.message);
   }
-  if (data && data.error) throw new SteamError(data.error, data.detail || '');
+  if (data && data.error) throw new SteamError(STEAM_ERRORS[data.error] ? data.error : 'STEAM', data.detail);
   return data;
 }
 
-const ERRORS = {
-  NO_SYNC: 'Сначала подключите синхронизацию и войдите в Настройках — функция Steam живёт в вашем Supabase.',
-  NO_FUNCTION: 'В Supabase нет функции steam. Создайте её по шагу 6 инструкции.',
-  AUTH: 'Функция steam не пустила. Проверьте, что в её настройках выключена проверка JWT (Verify JWT), а в Игротеке вы вошли в синхронизацию.',
-  NO_KEY: 'В Supabase не задан ключ Steam. Добавьте секрет STEAM_API_KEY (шаг 6 инструкции).',
-  BAD_KEY: 'Steam не принял ключ. Проверьте секрет STEAM_API_KEY в Supabase.',
-  NOT_FOUND: 'Такой профиль Steam не нашёлся. Вставьте ссылку на профиль целиком.',
-  PRIVATE: 'Steam не отдаёт список игр. В настройках приватности профиля Steam сделайте «Сведения об играх» открытыми.',
-  NETWORK: 'Не получилось связаться с Supabase. Проверьте интернет.',
-  STEAM: 'Steam ответил ошибкой. Попробуйте ещё раз через минуту.',
-};
-const errorText = (e) => (e instanceof SteamError ? ERRORS[e.code] || ERRORS.STEAM : ERRORS.STEAM);
+// ---------- Ссылка на профиль: хранится в аккаунте, поэтому одна на всех устройствах ----------
 
-// ---------- Мелочи ----------
+export const savedProfile = () => sync.steamProfile;
 
-export const steamImages = (appid) => [
+async function rememberProfile(url) {
+  if (sync.steamProfile !== url) {
+    try { await sync.setSteamProfile(url); } catch (e) { console.warn('steam profile save', e); }
+  }
+}
+
+export async function forgetProfile() {
+  try { await sync.setSteamProfile(''); } catch { /* не страшно */ }
+  await store.metaSet('steamSync', null);
+}
+
+// Итог последней синхронизации на этом устройстве (для этого аккаунта)
+export async function lastSync() {
+  const r = await store.metaGet('steamSync');
+  return r && sync.user && r.user === sync.user.id ? r : null;
+}
+
+// ---------- Разбор библиотеки ----------
+
+export const steamCovers = (appid) => [
   `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900.jpg`,
   `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/library_600x900.jpg`,
   `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/header.jpg`,
 ];
-export const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
-export const toHours = (min) => Math.round((min || 0) / 6) / 10;
-export const normKey = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
 const day = (t) => (t ? new Date(t * 1000).toISOString().slice(0, 10) : '');
 
-export function hoursText(min) {
-  if (!min) return 'не запускал';
-  if (min < 60) return `${min} мин`;
-  return `${String(toHours(min)).replace('.', ',')} ч`;
+// Какой статус поставить по данным Steam
+export function classify(g, a) {
+  if (a && a.total >= 3 && a.done === a.total) return { status: 'completed', fin: day(a.last) };
+  if (a && a.hint) return { status: 'completed', fin: day(a.hintAt) };
+  if (g.recent > 0) return { status: 'playing' };
+  if (g.minutes > 0) return { status: 'played' };
+  return { status: 'unlaunched' };
 }
 
-export function steamLine(s) {
-  if (!s) return '';
-  const parts = [hoursText(s.minutes)];
-  if (s.achTotal) parts.push(`достижения ${s.achDone}/${s.achTotal}`);
-  if (s.last) parts.push(`последний запуск ${fmtDate(s.last)}`);
-  return parts.join(' · ');
+function readCache(steamid) {
+  try {
+    const c = JSON.parse(localStorage.getItem(ACH_CACHE) || 'null');
+    return c && c.steamid === steamid ? c.ach || {} : {};
+  } catch { return {}; }
+}
+function writeCache(steamid, ach) {
+  try { localStorage.setItem(ACH_CACHE, JSON.stringify({ steamid, ach })); } catch { /* места нет — не страшно */ }
 }
 
-const CACHE_KEY = 'igroteka.steamCache';
-const PROFILE_KEY = 'igroteka.steamProfile';
-function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { return {}; } }
-function writeCache(c) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch { /* места нет — не страшно */ } }
+let running = null;
+export const isRunning = () => !!running;
 
-// ---------- Разбор библиотеки ----------
-
-const GROUPS = [
-  ['finished', 'Похоже, пройдены', 'Есть достижение за финал или открыты все достижения. Проверьте и поправьте, если что-то не так.'],
-  ['recent', 'Недавно играл', 'Запускали за последние две недели.'],
-  ['played', 'Запускал', 'Запускали, но признаков прохождения нет. Решите сами — или оставьте на потом, тогда игра снова появится здесь при следующей загрузке.'],
-  ['unplayed', 'Не запускал', 'Ни разу не запускали. Подходящее — в бэклог, остальное можно скрыть.'],
-  ['hidden', 'Скрытые', 'Эти игры вы скрыли — при загрузке они больше не предлагаются. Чтобы вернуть, выберите статус или «решу потом».'],
-];
-const DEFAULT_DECISION = { finished: 'completed', recent: 'playing', played: '', unplayed: '', hidden: 'hide' };
-const DECISIONS = [
-  ['', '— решу потом'],
-  ['completed', 'Прошёл'],
-  ['played', 'Играл'],
-  ['playing', 'Играю'],
-  ['shelved', 'Отложил'],
-  ['dropped', 'Бросил'],
-  ['backlog', 'Бэклог'],
-  ['wishlist', 'Вишлист'],
-  ['hide', 'Скрыть'],
-];
-
-function classify(g, a) {
-  if (a && a.total && a.done === a.total) return { group: 'finished', reason: `открыты все достижения (${a.total})`, fin: day(a.last) };
-  if (a && a.hint) return { group: 'finished', reason: `достижение «${a.hint}»`, fin: day(a.hintAt) };
-  if (g.recent > 0) return { group: 'recent' };
-  if (g.minutes > 0) return { group: 'played' };
-  return { group: 'unplayed' };
+// deps — помощники из app.js: newGame(fields), beforeMatch() (узнать номера Steam у уже добавленных игр), afterImport()
+export function syncSteam(profile, deps, onProgress = () => {}) {
+  if (running) return running;
+  running = doSync(profile, deps, onProgress).finally(() => { running = null; });
+  return running;
 }
 
-function steamInfo(g, a) {
-  return {
-    appId: g.appid,
-    minutes: g.minutes || 0,
-    recent: g.recent || 0,
-    last: day(g.last),
-    achDone: a ? a.done : null,
-    achTotal: a ? a.total : null,
-    hint: a ? a.hint || null : null,
-  };
-}
+async function doSync(profile, deps, onProgress) {
+  const link = String(profile || '').trim();
+  if (!link) throw new SteamError('NOT_FOUND');
+  onProgress('Загружаю список игр из Steam…');
+  const lib = await call({ action: 'steam-library', profile: link });
+  // Если Steam прячет время в играх, все игры выглядели бы незапущенными — лучше сказать об этом
+  if (lib.games.length >= 5 && lib.games.every((g) => !g.minutes)) throw new SteamError('PLAYTIME_HIDDEN');
+  await rememberProfile(link);
 
-function findRecord(appid, name) {
-  for (const g of store.games.values()) if (g.steam && g.steam.appId === appid) return g;
-  const k = normKey(name);
-  for (const g of store.games.values()) if (!g.deleted && !g.steam && normKey(g.title) === k) return g;
-  return null;
-}
+  onProgress('Сверяю со списком в Игротеке…');
+  await sync.settle(); // сначала забираем с сервера то, что добавлено на других устройствах
+  await deps.beforeMatch();
 
-// Обновляет часы и достижения у игры, которая уже есть в Игротеке
-function refreshLinked(rec, g, a) {
-  const info = steamInfo(g, a);
-  const prev = rec.steam || null;
-  const next = { ...rec, steam: info };
-  let changed = JSON.stringify(prev) !== JSON.stringify(info);
-  const prevHours = prev ? toHours(prev.minutes) : null;
-  if (g.minutes && (rec.hours == null || rec.hours === prevHours) && rec.hours !== toHours(g.minutes)) {
-    next.hours = toHours(g.minutes);
-    changed = true;
+  // Решаем, что делать с каждой игрой: связать с уже добавленной, обновить статус или добавить новую
+  const all = [...store.games.values()];
+  const plan = [];
+  for (const g of lib.games) {
+    const rec = findSame(all, { title: g.name, steamAppId: String(g.appid) }, { loose: true });
+    if (rec && rec.deleted) continue; // удалённую из Игротеки игру больше не добавляем
+    plan.push({ g, rec });
   }
-  if (!rec.cover) {
-    const imgs = steamImages(g.appid);
-    next.cover = imgs[0]; next.coverAlt = imgs[1];
-    next.images = [...imgs, ...(rec.images || [])];
-    changed = true;
+
+  // Достижения нужны, чтобы понять, пройдена ли игра. Не трогаем игры, статус которых выбирали вы сами.
+  const cache = readCache(lib.steamid);
+  const ach = {};
+  const need = [];
+  for (const { g, rec } of plan) {
+    if (!g.minutes) continue;
+    if (rec && !rec.steamAuto) continue;
+    if (rec && rec.status === 'completed') continue;
+    const c = cache[g.appid];
+    if (c && c.m === g.minutes) ach[g.appid] = c.a;
+    else need.push(g);
   }
-  if (!rec.platform) { next.platform = 'PC'; changed = true; }
-  return changed ? next : null;
-}
+  for (let i = 0; i < need.length; i += 30) {
+    onProgress(`Проверяю достижения: ${i} из ${need.length}…`);
+    const part = need.slice(i, i + 30);
+    const res = await call({ action: 'steam-achievements', steamid: lib.steamid, appids: part.map((x) => x.appid) });
+    for (const x of part) {
+      const a = (res.achievements && res.achievements[x.appid]) || null;
+      ach[x.appid] = a;
+      cache[x.appid] = { m: x.minutes, a };
+    }
+    writeCache(lib.steamid, cache);
+  }
 
-// ---------- Состояние экрана ----------
-
-const st = {
-  profile: localStorage.getItem(PROFILE_KEY) || '',
-  busy: false,
-  progress: '',
-  error: '',
-  lib: null,
-  ach: {},
-  rows: [],
-  linked: 0,
-  tab: 'finished',
-  q: '',
-  bulk: '',
-  decisions: new Map(),
-  root: null,
-};
-
-function buildRows() {
-  const rows = [];
-  const updates = [];
+  // Сохраняем
+  const toSave = [];
+  let added = 0;
+  let updated = 0;
   let linked = 0;
-  for (const g of st.lib.games) {
-    const a = st.ach[g.appid] ?? null;
-    const rec = findRecord(g.appid, g.name);
-    if (rec && !rec.deleted) {
-      linked++;
-      const upd = refreshLinked(rec, g, a);
-      if (upd) updates.push(upd);
+  for (const { g, rec } of plan) {
+    const appid = String(g.appid);
+    const covers = steamCovers(appid);
+    if (!rec) {
+      const c = classify(g, ach[g.appid]);
+      toSave.push(deps.newGame({
+        title: g.name, status: c.status, platform: 'PC', platforms: ['PC'],
+        cover: covers[0], coverAlt: covers[1], images: covers,
+        steamAppId: appid, steamAuto: true,
+        finishedAt: c.fin || '', startedAt: c.status === 'playing' ? day(g.last) : '',
+      }));
+      added++;
       continue;
     }
-    const c = classify(g, a);
-    const hidden = !!(rec && rec.deleted && rec.steamIgnored);
-    rows.push({ ...g, ach: a, group: hidden ? 'hidden' : c.group, reason: c.reason || '', fin: c.fin || '', recordId: rec ? rec.id : null });
-  }
-  st.rows = rows;
-  st.linked = linked;
-  for (const r of rows) if (!st.decisions.has(r.appid)) st.decisions.set(r.appid, DEFAULT_DECISION[r.group]);
-  return updates;
-}
-
-async function load() {
-  const profile = st.profile.trim();
-  if (!profile) { st.error = 'Вставьте ссылку на свой профиль Steam.'; render(); return; }
-  localStorage.setItem(PROFILE_KEY, profile);
-  st.busy = true;
-  st.error = '';
-  st.progress = 'Загружаю список игр…';
-  render();
-  try {
-    const lib = await call({ action: 'library', profile });
-    const cache = readCache();
-    const cached = cache.steamid === lib.steamid ? cache.ach || {} : {};
-    const ach = {};
-    const need = [];
-    for (const g of lib.games) {
-      if (!g.minutes) continue;
-      if (cached[g.appid] && cached[g.appid].m === g.minutes) ach[g.appid] = cached[g.appid].a;
-      else need.push(g);
-    }
-    for (let i = 0; i < need.length; i += 30) {
-      st.progress = `Проверяю достижения: ${i} из ${need.length}…`;
-      renderStatus();
-      const part = need.slice(i, i + 30);
-      const res = await call({ action: 'achievements', steamid: lib.steamid, appids: part.map((g) => g.appid) });
-      for (const g of part) {
-        const a = (res.achievements && res.achievements[g.appid]) || null;
-        ach[g.appid] = a;
-        cached[g.appid] = { m: g.minutes, a };
+    const next = { ...rec };
+    let changed = false;
+    if (!rec.steamAppId) { next.steamAppId = appid; changed = true; linked++; }
+    if (!rec.cover) { next.cover = covers[0]; next.coverAlt = covers[1]; next.images = [...covers, ...(rec.images || [])]; changed = true; }
+    if (rec.steamAuto && rec.status !== 'completed') {
+      const c = classify(g, ach[g.appid]);
+      if (c.status !== rec.status && !(c.status === 'unlaunched' && rec.status !== 'unlaunched')) {
+        next.status = c.status;
+        if (c.status === 'completed' && !next.finishedAt) next.finishedAt = c.fin || '';
+        if (c.status === 'playing' && !next.startedAt) next.startedAt = day(g.last);
+        changed = true;
+        updated++;
       }
-      writeCache({ steamid: lib.steamid, ach: cached });
     }
-    st.lib = lib;
-    st.ach = ach;
-    st.decisions = new Map();
-    const updates = buildRows();
-    if (updates.length) { await store.saveMany(updates); sync.schedule(); }
-    const firstTab = GROUPS.find(([k]) => st.rows.some((r) => r.group === k));
-    st.tab = firstTab ? firstTab[0] : 'finished';
-    st.progress = '';
+    if (changed) toSave.push(next);
+  }
+  for (let i = 0; i < toSave.length; i += 200) {
+    onProgress(`Сохраняю: ${Math.min(i + 200, toSave.length)} из ${toSave.length}…`);
+    await store.saveMany(toSave.slice(i, i + 200));
+  }
+  if (toSave.length) sync.schedule();
+
+  const result = { at: Date.now(), user: sync.user && sync.user.id, name: lib.name || '', total: lib.games.length, added, updated, linked };
+  await store.metaSet('steamSync', result);
+  if (added || linked) deps.afterImport();
+  return result;
+}
+
+// Тихая синхронизация при запуске: если ссылка сохранена, а последний раз был давно
+export async function autoSync(deps) {
+  const profile = savedProfile();
+  if (!profile || running || !sync.user) return null;
+  const last = await lastSync();
+  if (last && last.at && Date.now() - last.at < AUTO_EVERY) return null;
+  try {
+    return await syncSteam(profile, deps);
   } catch (e) {
-    console.warn('steam', e);
-    st.error = errorText(e);
-    st.progress = '';
-  } finally {
-    st.busy = false;
-    render();
+    console.warn('steam auto sync', e);
+    return null;
   }
-}
-
-async function save() {
-  const toSave = [];
-  const forEnrich = [];
-  let added = 0, hidden = 0, unhidden = 0;
-  for (const row of st.rows) {
-    const d = st.decisions.get(row.appid);
-    const rec = row.recordId ? store.games.get(row.recordId) : null;
-    if (row.group === 'hidden') {
-      if (d === 'hide') continue;
-      if (!d) { toSave.push({ ...rec, steamIgnored: false }); unhidden++; st.decisions.delete(row.appid); continue; }
-    } else if (!d) continue;
-
-    const imgs = steamImages(row.appid);
-    const base = rec ? { ...rec } : deps.newGame({ title: row.name, platform: 'PC' });
-    base.steam = steamInfo(row, row.ach);
-    if (!base.cover) { base.cover = imgs[0]; base.coverAlt = imgs[1]; base.images = [...imgs, ...(base.images || [])]; }
-    if (d === 'hide') {
-      base.deleted = true;
-      base.steamIgnored = true;
-      hidden++;
-    } else {
-      base.deleted = false;
-      base.steamIgnored = false;
-      base.status = d;
-      if (!base.platform) base.platform = 'PC';
-      if (base.hours == null && row.minutes) base.hours = toHours(row.minutes);
-      if (d === 'completed' && !base.finishedAt && row.fin) base.finishedAt = row.fin;
-      if (!base.rawgId) forEnrich.push(base.id);
-      added++;
-    }
-    toSave.push(base);
-    st.decisions.delete(row.appid);
-  }
-  if (!toSave.length) return;
-  await store.saveMany(toSave);
-  sync.schedule();
-  buildRows();
-  render();
-  const parts = [];
-  if (added) parts.push(`добавлено ${added} ${plural(added, ['игра', 'игры', 'игр'])}`);
-  if (hidden) parts.push(`скрыто ${hidden}`);
-  if (unhidden) parts.push(`возвращено ${unhidden}`);
-  toast(parts.join(', ').replace(/^./, (c) => c.toUpperCase()));
-  if (forEnrich.length && deps.rawgKey()) deps.enqueueEnrich(forEnrich);
-}
-
-// ---------- Отрисовка ----------
-
-export function renderSteamView(root) {
-  st.root = root;
-  render();
-}
-
-const isSignedIn = () => sync.state !== 'off' && sync.state !== 'signedout' && !(sync.state === 'error' && !sync.configured);
-
-// Вход в синхронизацию мог завершиться уже после отрисовки — тогда перерисовываем
-export function onSyncChange() {
-  if (st.root && st.root.isConnected && !st.busy && st.lastSigned !== isSignedIn()) render();
-}
-
-function render() {
-  const root = st.root;
-  if (!root || !root.isConnected) return;
-  const signedIn = isSignedIn();
-  st.lastSigned = signedIn;
-
-  const input = h('input', {
-    type: 'text', class: 'input', value: st.profile, placeholder: 'https://steamcommunity.com/id/…', 'aria-label': 'Ссылка на профиль Steam',
-    autocomplete: 'off', spellcheck: 'false', oninput: (e) => { st.profile = e.target.value; },
-  });
-  const form = h('form', { class: 'steam-form', onsubmit: (e) => { e.preventDefault(); if (!st.busy) load(); } },
-    input,
-    h('button', { type: 'submit', class: 'btn primary', disabled: st.busy || !signedIn }, st.lib ? 'Обновить' : 'Загрузить'));
-
-  const parts = [
-    h('div', { class: 'view-head' },
-      h('h1', {}, 'Библиотека Steam'),
-      st.lib && st.lib.name ? h('div', { class: 'steam-user' }, st.lib.avatar ? h('img', { src: st.lib.avatar, alt: '' }) : null, st.lib.name) : null),
-  ];
-
-  if (!st.lib) {
-    parts.push(h('p', { class: 'steam-intro' }, 'Приложение загрузит ваши игры из Steam с часами и достижениями и подскажет, какие из них, похоже, пройдены. Что добавить в Игротеку, решаете вы.'));
-  }
-  if (!signedIn) {
-    parts.push(h('div', { class: 'notice' }, 'Сначала подключите синхронизацию и войдите в ', h('a', { href: '#/settings' }, 'Настройках'), ' — функция Steam работает через ваш Supabase.'));
-  }
-  parts.push(h('label', { class: 'field steam-profile' }, h('span', { class: 'field-label' }, 'Ссылка на профиль Steam или SteamID'), form));
-  parts.push(h('div', { id: 'steam-status' }));
-
-  if (st.lib) {
-    const total = st.lib.games.length;
-    parts.push(h('p', { class: 'muted steam-summary' },
-      `В Steam ${total} ${plural(total, ['игра', 'игры', 'игр'])}. `,
-      st.linked === 1 ? '1 игра уже в Игротеке — у неё обновлены часы и достижения.'
-        : st.linked ? `${st.linked} ${plural(st.linked, ['игра', 'игры', 'игр'])} уже в Игротеке — у них обновлены часы и достижения.` : ''));
-    parts.push(h('div', { id: 'steam-enrich' }));
-
-    const counts = Object.fromEntries(GROUPS.map(([k]) => [k, st.rows.filter((r) => r.group === k).length]));
-    if (!st.rows.length) {
-      parts.push(h('div', { class: 'empty' }, h('div', { class: 'empty-title' }, 'Всё разобрано'), h('p', {}, 'Все игры из Steam уже в Игротеке или скрыты.')));
-    } else {
-      if (!counts[st.tab]) st.tab = (GROUPS.find(([k]) => counts[k]) || ['finished'])[0];
-      parts.push(h('div', { class: 'chips', role: 'group', 'aria-label': 'Группы' },
-        GROUPS.filter(([k]) => counts[k]).map(([k, label]) => h('button', {
-          type: 'button', class: 'chip' + (st.tab === k ? ' active' : ''), 'aria-pressed': String(st.tab === k),
-          onclick: () => { st.tab = k; st.bulk = ''; render(); },
-        }, label, h('span', { class: 'chip-n' }, counts[k])))));
-      const groupInfo = GROUPS.find(([k]) => k === st.tab);
-      parts.push(h('p', { class: 'muted small group-note' }, groupInfo[2]));
-
-      const bulkSel = h('select', { class: 'select', 'aria-label': 'Статус для всей вкладки', onchange: (e) => { st.bulk = e.target.value; } },
-        DECISIONS.map(([v, l]) => h('option', { value: v, selected: v === st.bulk }, l)));
-      parts.push(h('div', { class: 'toolbar' },
-        h('label', { class: 'search' }, h('span', { class: 'search-icon', html: ICONS.search }),
-          h('input', { type: 'search', class: 'search-input', placeholder: 'Поиск по названию', value: st.q, 'aria-label': 'Поиск', oninput: (e) => { st.q = e.target.value; renderList(); } })),
-        h('div', { class: 'bulk' }, h('span', { class: 'muted small' }, 'Всем на вкладке:'), bulkSel,
-          h('button', { type: 'button', class: 'btn ghost', onclick: () => { for (const r of visibleRows()) st.decisions.set(r.appid, st.bulk); renderList(); renderFoot(); } }, 'Применить'))));
-      parts.push(h('div', { class: 'srows', id: 'steam-rows' }));
-      parts.push(h('div', { class: 'steam-foot', id: 'steam-foot' }));
-    }
-  }
-
-  root.replaceChildren(...parts);
-  renderStatus();
-  refreshEnrichLine();
-  if (st.lib && st.rows.length) { renderList(); renderFoot(); }
-}
-
-function renderStatus() {
-  const el = $('#steam-status');
-  if (!el) return;
-  if (st.progress) el.replaceChildren(h('div', { class: 'results-msg' }, h('span', { class: 'spinner' }), st.progress));
-  else if (st.error) el.replaceChildren(h('div', { class: 'notice error' }, st.error));
-  else el.replaceChildren();
-}
-
-export function refreshEnrichLine() {
-  const el = $('#steam-enrich');
-  if (!el || !deps) return;
-  const es = deps.enrichState();
-  if (es.running) {
-    el.replaceChildren(h('div', { class: 'results-msg' }, h('span', { class: 'spinner' }), `Подтягиваю год и жанры из RAWG: ${es.done} из ${es.total}…`));
-    return;
-  }
-  const missing = store.visible().filter((g) => g.steam && !g.rawgId && !g.rawgTried);
-  if (!missing.length || !deps.rawgKey()) { el.replaceChildren(); return; }
-  el.replaceChildren(h('button', { type: 'button', class: 'link-btn', onclick: () => deps.enqueueEnrich(missing.map((g) => g.id)) },
-    h('span', { class: 'ic', html: ICONS.search }), `Подтянуть год и жанры из RAWG для ${missing.length} ${plural(missing.length, ['игры', 'игр', 'игр'])} из Steam`));
-}
-
-function visibleRows() {
-  const q = normKey(st.q);
-  let rows = st.rows.filter((r) => r.group === st.tab);
-  if (q) rows = rows.filter((r) => normKey(r.name).includes(q));
-  if (st.tab === 'unplayed' || st.tab === 'hidden') rows.sort((a, b) => a.name.localeCompare(b.name));
-  else rows.sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name));
-  return rows;
-}
-
-function thumb(appid) {
-  const srcs = [
-    `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/capsule_184x69.jpg`,
-    `https://cdn.cloudflare.steamstatic.com/steam/apps/${appid}/capsule_184x69.jpg`,
-  ];
-  let i = 0;
-  const img = h('img', { src: srcs[0], alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
-  img.addEventListener('error', () => { i++; if (srcs[i]) img.src = srcs[i]; else img.style.visibility = 'hidden'; });
-  return h('span', { class: 'srow-img' }, img);
-}
-
-function renderList() {
-  const el = $('#steam-rows');
-  if (!el) return;
-  const rows = visibleRows();
-  if (!rows.length) { el.replaceChildren(h('p', { class: 'muted' }, 'Ничего не нашлось.')); return; }
-  el.replaceChildren(...rows.map((r) => {
-    const meta = [hoursText(r.minutes)];
-    if (r.ach && r.ach.total) meta.push(`достижения ${r.ach.done}/${r.ach.total}`);
-    if (r.last) meta.push(`последний запуск ${fmtDate(day(r.last), { month: 'short', year: 'numeric' })}`);
-    const sel = h('select', {
-      class: 'select srow-select', 'aria-label': `Что сделать с «${r.name}»`,
-      onchange: (e) => { st.decisions.set(r.appid, e.target.value); paintSel(e.target); renderFoot(); },
-    }, DECISIONS.map(([v, l]) => h('option', { value: v, selected: v === (st.decisions.get(r.appid) || '') }, l)));
-    paintSel(sel);
-    return h('div', { class: 'srow' },
-      thumb(r.appid),
-      h('div', { class: 'srow-main' },
-        h('a', { class: 'srow-title', href: storeUrl(r.appid), target: '_blank', rel: 'noopener' }, r.name),
-        h('div', { class: 'srow-meta' }, meta.join(' · ')),
-        r.reason ? h('div', { class: 'srow-hint' }, h('span', { class: 'ic', html: ICONS.check }), r.reason + (r.fin ? `, ${fmtDate(r.fin)}` : '')) : null),
-      sel);
-  }));
-}
-
-function paintSel(sel) {
-  const v = sel.value;
-  sel.classList.toggle('chosen', !!v && v !== 'hide');
-  sel.classList.toggle('hide', v === 'hide');
-  const st0 = STATUSES[v];
-  sel.style.setProperty('--dot', st0 ? st0.color : 'transparent');
-}
-
-function counters() {
-  let add = 0, hide = 0, unhide = 0;
-  for (const r of st.rows) {
-    const d = st.decisions.get(r.appid) || '';
-    if (r.group === 'hidden') { if (!d) unhide++; else if (d !== 'hide') add++; }
-    else if (d === 'hide') hide++;
-    else if (d) add++;
-  }
-  return { add, hide, unhide };
-}
-
-function renderFoot() {
-  const el = $('#steam-foot');
-  if (!el) return;
-  const { add, hide, unhide } = counters();
-  const text = [
-    add ? `добавить ${add}` : null,
-    hide ? `скрыть ${hide}` : null,
-    unhide ? `вернуть ${unhide}` : null,
-  ].filter(Boolean).join(' · ');
-  el.replaceChildren(
-    h('span', { class: 'steam-foot-text' }, text ? text.replace(/^./, (c) => c.toUpperCase()) : 'Пока ничего не выбрано'),
-    h('button', { type: 'button', class: 'btn primary', disabled: !text, onclick: save }, 'Сохранить'));
 }

@@ -10,12 +10,14 @@ import { PRESETS, presetSvg, avatarEl, fileToAvatar } from './avatars.js';
 import { desireInput, desireMini, DESIRE } from './desire.js';
 import { renderFeed, leaveFeed, feedDataChanged } from './feed.js';
 import { favTop, topCandidates, placeInTop, TOP_SIZE } from './favorites.js';
+import { findSame } from './match.js';
+import * as steamSync from './steam.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -88,7 +90,7 @@ mqLight.addEventListener('change', applyTheme);
 const VIEWS = { library: 'Библиотека', backlog: 'Бэклог', wishlist: 'Вишлист', feed: 'Для вас', stats: 'Статистика', settings: 'Настройки' };
 const ui = {
   library: { q: '', status: 'all', sort: 'updated', platform: '', genre: '', release: '' },
-  backlog: { q: '', sort: 'added', platform: '', genre: '', release: '' },
+  backlog: { q: '', status: 'all', sort: 'added', platform: '', genre: '', release: '' },
   wishlist: { q: '', sort: 'desire', platform: '', genre: '', release: '' },
 };
 let listCtx = null;
@@ -172,7 +174,7 @@ function renderList(root, view) {
   const platformSel = h('select', { class: 'select', 'aria-label': 'Платформа', onchange: (e) => { f.platform = e.target.value; updateList(); } });
   const genreSel = h('select', { class: 'select', 'aria-label': 'Жанр', onchange: (e) => { f.genre = e.target.value; updateList(); } });
   const releaseSel = h('select', { class: 'select', 'aria-label': 'Год выхода', onchange: (e) => { f.release = e.target.value; updateList(); } });
-  const chipsEl = view === 'library' ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Статус' }) : null;
+  const chipsEl = view === 'library' || view === 'backlog' ? h('div', { class: 'chips', role: 'group', 'aria-label': 'Статус' }) : null;
   const countEl = h('div', { class: 'count' });
   const gridEl = h('div', { class: 'grid' });
   root.replaceChildren(...[
@@ -213,7 +215,21 @@ function updateList() {
   const f = ui[view];
   const all = store.visible().filter((g) => STATUSES[g.status] && STATUSES[g.status].group === view);
 
-  if (chipsEl) {
+  if (chipsEl && view === 'backlog') {
+    // Бэклог: свои планы и игры из Steam, которые ни разу не запускались
+    const n = (st) => all.filter((g) => g.status === st).length;
+    const show = n('unlaunched') > 0;
+    chipsEl.hidden = !show;
+    if (!show) f.status = 'all';
+    chipsEl.replaceChildren(...[
+      ['all', 'Все', all.length, null],
+      ['backlog', 'Бэклог', n('backlog'), STATUSES.backlog.color],
+      ['unlaunched', 'Не запускалась', n('unlaunched'), STATUSES.unlaunched.color],
+    ].map(([k, label, cnt, color]) => h('button', {
+      type: 'button', class: 'chip' + (f.status === k ? ' active' : ''), 'aria-pressed': String(f.status === k),
+      onclick: () => { f.status = k; updateList(); },
+    }, color ? h('i', { class: 'dot', style: { background: color } }) : null, label, h('span', { class: 'chip-n' }, cnt))));
+  } else if (chipsEl) {
     const n = (fn) => all.filter(fn).length;
     const defs = [
       ['all', 'Все', all.length, null],
@@ -247,7 +263,7 @@ function updateList() {
   f.release = fillReleaseSelect(releaseSel, all, f.release);
 
   let list = all;
-  if (view === 'library' && f.status !== 'all') {
+  if ((view === 'library' || view === 'backlog') && f.status && f.status !== 'all') {
     list = f.status === 'fav' ? list.filter((g) => g.favorite) : list.filter((g) => g.status === f.status);
   }
   if (f.q) { const q = norm(f.q); list = list.filter((g) => norm(g.title).includes(q)); }
@@ -315,7 +331,7 @@ function card(g, view) {
     h('button', { type: 'button', class: 'card-hit', onclick: () => openEditor(g), 'aria-label': `${g.title}: ${st.label}${view === 'wishlist' ? (g.desire ? `, ${DESIRE[g.desire].label}` : '') : g.rating ? `, оценка ${ratingText(g.rating)}` : ''}` },
       h('div', { class: 'cover' },
         coverEl(g),
-        view === 'library' ? h('span', { class: 'badge' }, h('i', { class: 'dot', style: { background: st.color } }), st.label) : null,
+        view === 'library' || g.status === 'unlaunched' ? h('span', { class: 'badge' }, h('i', { class: 'dot', style: { background: st.color } }), st.label) : null,
         g.favorite ? h('span', { class: 'fav', html: ICONS.heartFill }) : null),
       h('div', { class: 'card-title' }, g.title),
       h('div', { class: 'card-meta' },
@@ -327,7 +343,7 @@ function card(g, view) {
 
 async function quickStatus(g, status) {
   const before = { ...g };
-  const next = { ...g, status };
+  const next = { ...g, status, steamAuto: false };
   if (status === 'playing' && !next.startedAt) next.startedAt = todayISO();
   await persist(next);
   toast(`«${g.title}»: ${STATUSES[status].label}`, { label: 'Отменить', run: () => persist({ ...store.games.get(g.id), status: before.status, startedAt: before.startedAt }) });
@@ -367,14 +383,24 @@ function startAdd() {
     dialog: $('#modal'),
     title: 'Добавить игру',
     onPick: (r) => {
-      const existing = store.visible().find((g) => g.rawgId && g.rawgId === r.rawgId);
-      if (existing) { openEditor(existing); return; }
+      const existing = findSame(store.visible(), { title: r.title, rawgId: r.rawgId });
+      if (existing) { alreadyThere(existing); return; }
       const g = fromRawg(r, status);
       openEditor(g, { isNew: true });
       enrichSteam(g);
     },
-    onManual: (q) => openEditor(newGame({ title: q, status }), { isNew: true }),
+    onManual: (q) => {
+      const existing = q && findSame(store.visible(), { title: q });
+      if (existing) { alreadyThere(existing); return; }
+      openEditor(newGame({ title: q, status }), { isNew: true });
+    },
   });
+}
+
+// Одну игру дважды не добавляем: открываем ту, что уже есть
+function alreadyThere(g) {
+  openEditor(g);
+  toast(`«${g.title}» уже есть в списке: ${STATUSES[g.status] ? STATUSES[g.status].label : ''}`);
 }
 
 function openSearch({ dialog, title, initial = '', onPick, onManual, linking = false }) {
@@ -419,7 +445,7 @@ function openSearch({ dialog, title, initial = '', onPick, onManual, linking = f
   };
 
   function resultRow(r) {
-    const existing = !linking && store.visible().find((g) => g.rawgId && g.rawgId === r.rawgId);
+    const existing = !linking && findSame(store.visible(), { title: r.title, rawgId: r.rawgId });
     return h('button', { type: 'button', class: 'result', onclick: () => onPick(r) },
       h('span', { class: 'result-thumb' }, r.image ? h('img', { src: rawg.sized(r.image, 200), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null),
       h('span', { class: 'result-text' },
@@ -579,7 +605,7 @@ function openEditor(game, { isNew = false } = {}) {
           const prev = draft.status;
           draft.status = k;
           // Даты ставятся сами (для статистики по годам): начал играть — сегодня; прошёл или бросил после «Играю» — сегодня
-          if (k === 'playing' && !draft.startedAt && (prev === 'backlog' || prev === 'wishlist')) draft.startedAt = todayISO();
+          if (k === 'playing' && !draft.startedAt && (prev === 'backlog' || prev === 'wishlist' || prev === 'unlaunched')) draft.startedAt = todayISO();
           if ((k === 'completed' || k === 'dropped') && !draft.finishedAt && (startStatus === 'playing' || startStatus === 'shelved') && !isNew) draft.finishedAt = todayISO();
           paintSeg();
           paintRate();
@@ -629,6 +655,9 @@ function openEditor(game, { isNew = false } = {}) {
     const save = async () => {
       draft.title = draft.title.trim();
       if (!draft.title) { title.classList.add('invalid'); title.focus(); return; }
+      const twin = findSame(store.visible().filter((g) => g.id !== draft.id), draft);
+      if (twin && (isNew || !store.games.get(draft.id))) { dialog.close(); alreadyThere(twin); return; }
+      if (draft.status !== startStatus) draft.steamAuto = false;
       await persist(draft);
       dialog.close();
       toast(isNew ? `Добавлено: «${draft.title}» — ${STATUSES[draft.status].label}` : 'Сохранено');
@@ -922,9 +951,9 @@ function renderFeedView(root) {
     key: () => cfg.rawgKey,
     list: () => store.visible(),
     onWish: async (r) => {
-      const existing = store.visible().find((g) => g.rawgId === r.rawgId);
+      const existing = findSame(store.visible(), { title: r.title, rawgId: r.rawgId });
       if (existing) {
-        if (existing.status !== 'wishlist') await persist({ ...existing, status: 'wishlist' });
+        if (existing.status !== 'wishlist') await persist({ ...existing, status: 'wishlist', steamAuto: false });
         return existing.id;
       }
       const g = fromRawg(r, 'wishlist');
@@ -937,6 +966,11 @@ function renderFeedView(root) {
       if (g) await persist({ ...g, desire: v });
     },
     onPlayed: async (r) => {
+      const existing = findSame(store.visible(), { title: r.title, rawgId: r.rawgId });
+      if (existing) {
+        if (STATUSES[existing.status].group !== 'library') await persist({ ...existing, status: 'played', steamAuto: false });
+        return existing.id;
+      }
       const g = fromRawg(r, 'played');
       await persist(g);
       enrichSteam(g);
@@ -945,7 +979,7 @@ function renderFeedView(root) {
     onOpen: (id) => { const g = store.games.get(id); if (g) openEditor(g); },
     onRate: async (id, patch) => {
       const g = store.games.get(id);
-      if (g) await persist({ ...g, ...patch });
+      if (g) await persist({ ...g, ...patch, ...(patch.status && patch.status !== g.status ? { steamAuto: false } : {}) });
     },
     starInput,
     // Описание на русском и трейлеры из Steam — через функцию game-info в Supabase
@@ -964,6 +998,7 @@ function renderSettings(root) {
     h('div', { class: 'settings' },
       h('section', { class: 'panel', id: 'me-section' }),
       h('section', { class: 'panel', id: 'sync-section' }),
+      h('section', { class: 'panel', id: 'steam-section' }),
       CONFIG.RAWG_KEY ? null : rawgSection(),
       installSection(),
       themeSection(),
@@ -971,7 +1006,124 @@ function renderSettings(root) {
       h('p', { class: 'muted small about' }, `Игротека ${VERSION}. Данные об играх и картинки — `, h('a', { href: 'https://rawg.io', target: '_blank', rel: 'noopener' }, 'RAWG.io'), '. Вертикальные обложки — из Steam, если игра там есть.'))].filter(Boolean));
   refreshMeSection();
   refreshSyncSection();
+  refreshSteamSection();
   refreshDataSection();
+}
+
+// ----- Steam: вставил ссылку на профиль — и всё -----
+
+const steamUi = { busy: false, progress: '', error: '', input: null, last: null, autoTried: false };
+
+const steamDeps = {
+  newGame,
+  // Перед сверкой узнаём номера Steam у уже добавленных игр, чтобы не было дублей
+  beforeMatch: async () => {
+    steamFill.failedAt = 0;
+    await fillSteamIds();
+    while (steamFill.running) await new Promise((r) => setTimeout(r, 300));
+  },
+  // Год и жанры для новых игр подтянутся из RAWG в фоне
+  afterImport: () => { if (cfg.rawgKey) runDetails(); },
+};
+
+const gamesWord = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
+
+function steamSummary(r) {
+  const parts = [];
+  if (r.added) parts.push(`добавлено ${gamesWord(r.added)}`);
+  if (r.updated) parts.push(`обновлён статус у ${r.updated}`);
+  if (r.linked) parts.push(`связано с уже добавленными: ${r.linked}`);
+  return parts.length ? parts.join(', ') : 'новых игр нет, всё на месте';
+}
+
+async function runSteamSync(profile) {
+  if (steamUi.busy || steamSync.isRunning()) return;
+  steamUi.busy = true;
+  steamUi.error = '';
+  steamUi.progress = 'Начинаю…';
+  refreshSteamSection();
+  try {
+    const r = await steamSync.syncSteam(profile, steamDeps, (msg) => { steamUi.progress = msg; refreshSteamSection(); });
+    steamUi.last = r;
+    steamUi.typed = undefined;
+    toast(`Steam: ${steamSummary(r)}`);
+  } catch (e) {
+    console.warn('steam', e);
+    steamUi.error = steamSync.steamErrorText(e);
+  } finally {
+    steamUi.busy = false;
+    steamUi.progress = '';
+    refreshSteamSection();
+  }
+}
+
+// При запуске: если ссылка сохранена, раз в 12 часов обновляемся сами
+async function autoSteam() {
+  if (steamUi.autoTried || !sync.user) return;
+  steamUi.autoTried = true;
+  steamUi.last = await steamSync.lastSync();
+  const r = await steamSync.autoSync(steamDeps);
+  if (r) {
+    steamUi.last = r;
+    if (r.added || r.updated) toast(`Steam: ${steamSummary(r)}`);
+  }
+  if (currentView() === 'settings') refreshSteamSection();
+}
+
+function refreshSteamSection() {
+  const el = $('#steam-section');
+  if (!el) return;
+  if (!steamUi.lastLoaded && sync.user) {
+    steamUi.lastLoaded = true;
+    steamSync.lastSync().then((r) => { if (r && !steamUi.last) { steamUi.last = r; refreshSteamSection(); } });
+  }
+  const hadFocus = steamUi.input && document.activeElement === steamUi.input;
+  const signedIn = !!sync.user;
+  const busy = steamUi.busy || steamSync.isRunning();
+  const saved = steamSync.savedProfile();
+  // Что человек уже начал вписывать — не теряем при перерисовке; иначе показываем сохранённую ссылку
+  const input = h('input', {
+    type: 'url', class: 'input', inputmode: 'url', autocomplete: 'off', spellcheck: 'false',
+    placeholder: 'https://steamcommunity.com/id/…', 'aria-label': 'Ссылка на профиль Steam',
+    value: steamUi.typed !== undefined ? steamUi.typed : saved, disabled: !signedIn || busy,
+    oninput: (e) => { steamUi.typed = e.target.value; },
+  });
+  steamUi.input = input;
+  const go = (e) => {
+    e.preventDefault();
+    const v = input.value.trim();
+    if (!v) { input.classList.add('invalid'); input.focus(); return; }
+    runSteamSync(v);
+  };
+  const last = steamUi.last;
+  const when = last && last.at ? new Date(last.at).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
+
+  el.replaceChildren(...[
+    h('h2', {}, 'Steam'),
+    h('p', {}, 'Вставьте ссылку на свой профиль Steam — игры, статусы и обложки подтянутся сами. Дальше список обновляется сам, когда открываете приложение.'),
+    !signedIn ? h('p', { class: 'muted' }, 'Сначала войдите в аккаунт выше: синхронизация со Steam работает через него.') : null,
+    h('form', { class: 'url-row steam-row', onsubmit: go },
+      input,
+      h('button', { type: 'submit', class: 'btn primary', disabled: !signedIn || busy }, busy ? 'Синхронизирую…' : saved ? 'Обновить' : 'Синхронизировать')),
+    busy ? h('div', { class: 'results-msg steam-progress' }, h('span', { class: 'spinner' }), steamUi.progress || 'Синхронизирую со Steam…') : null,
+    steamUi.error ? h('div', { class: 'notice error steam-error' }, steamUi.error,
+      /приватности/.test(steamUi.error) ? h('div', {}, h('a', { href: 'https://steamcommunity.com/my/edit/settings', target: '_blank', rel: 'noopener' }, 'Открыть настройки приватности Steam')) : null) : null,
+    !busy && !steamUi.error && last && when ? h('p', { class: 'muted small steam-last' }, `Последний раз ${when}${last.name ? ` · ${last.name}` : ''}: в Steam ${gamesWord(last.total)}, ${steamSummary(last)}.`) : null,
+    h('details', { class: 'steam-how' },
+      h('summary', {}, 'Как ставятся статусы'),
+      h('ul', {},
+        h('li', {}, 'Есть достижение за финал или открыты все достижения — «Прошёл».'),
+        h('li', {}, 'Играли последние две недели — «Играю».'),
+        h('li', {}, 'Запускали — «Играл».'),
+        h('li', {}, 'Ни разу не запускали — «Не запускалась», в Бэклоге.'),
+        h('li', {}, 'Игры, которые уже были в Игротеке, не дублируются и сохраняют ваш статус. Статус, который вы поменяли сами, синхронизация больше не трогает.'),
+        h('li', {}, 'Профиль и «Сведения об играх» в Steam должны быть открытыми.'))),
+    saved && !busy ? h('button', {
+      type: 'button', class: 'link-btn small',
+      onclick: async () => { await steamSync.forgetProfile(); steamUi.last = null; steamUi.error = ''; steamUi.typed = undefined; refreshSteamSection(); toast('Steam отвязан. Игры остались в списке'); },
+    }, 'Отвязать Steam') : null,
+  ].filter(Boolean));
+  if (hadFocus && !input.disabled) { input.focus(); const n = input.value.length; try { input.setSelectionRange(n, n); } catch { /* type=url */ } }
 }
 
 // Куда ведут ссылки из писем (подтверждение почты, сброс пароля)
@@ -1394,7 +1546,8 @@ async function runDetails() {
         });
       } else {
         // Игра добавлена вручную: ищем точное совпадение названия
-        const found = (await rawg.searchGames(key, g.title)).find((r) => normTitle(r.title) === normTitle(g.title));
+        let found = (await rawg.searchGames(key, g.title)).find((r) => normTitle(r.title) === normTitle(g.title));
+        if (found && store.visible().some((x) => x.id !== id && x.rawgId === found.rawgId)) found = null; // эта игра уже есть отдельной записью
         const cur = store.games.get(id);
         batch.push(found ? {
           ...cur, rawgId: found.rawgId, rawgSlug: found.rawgSlug, tags: found.tags, rawgPlaytime: found.rawgPlaytime,
@@ -1497,7 +1650,8 @@ async function init() {
     if (sync.notice) { toast(sync.notice); sync.notice = ''; }
     if (sync.recovery && currentView() !== 'settings') { location.hash = '#/settings'; toast('Задайте новый пароль'); }
     if (currentView() === 'settings') { refreshSyncSection(); refreshMeSection(); } else if (listCtx) updateList();
-    if (sync.state === 'idle') fillSteamIds();
+    if (sync.state === 'idle') { fillSteamIds(); if (sync.user && sync.pulledFor === sync.user.id) autoSteam(); }
+    if (currentView() === 'settings') refreshSteamSection();
   });
   addEventListener('hashchange', () => {
     $$('dialog[open]').forEach((d) => d.close());

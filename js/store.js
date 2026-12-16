@@ -10,6 +10,7 @@ export const STATUSES = {
   shelved:   { label: 'Отложил', group: 'library',  color: 'var(--st-shelved)' },
   dropped:   { label: 'Бросил',  group: 'library',  color: 'var(--st-dropped)' },
   backlog:   { label: 'Бэклог',  group: 'backlog',  color: 'var(--st-backlog)' },
+  unlaunched: { label: 'Не запускалась', group: 'backlog', color: 'var(--st-unlaunched)' },
   wishlist:  { label: 'Вишлист', group: 'wishlist', color: 'var(--st-wishlist)' },
 };
 

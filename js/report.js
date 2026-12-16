@@ -3,7 +3,7 @@
 
 import { plural, ratingText, loadScript, todayISO, fmtDate } from './util.js';
 import { STATUSES } from './store.js';
-import { analyze, wishInfo, evidence, habits, mostWanted, TYPE_NAMES } from './profile.js';
+import { analyze, wishInfo, evidence, habits, mostWanted, TYPE_NAMES, whereLabel } from './profile.js';
 import { faceSvg, DESIRE } from './desire.js';
 import { presetSvg } from './avatars.js';
 import { favTop } from './favorites.js';
@@ -20,7 +20,7 @@ const GRID = '#e3e6ec';
 const ACCENT = '#d63d7f';
 const SOFT = '#f3f4f7';
 
-const GROUPS = [['completed', 'Пройдено'], ['played', 'Играл'], ['playing', 'Играю сейчас'], ['shelved', 'Отложено'], ['dropped', 'Брошено'], ['backlog', 'Бэклог — хочу пройти'], ['wishlist', 'Вишлист — хочу купить']];
+const GROUPS = [['completed', 'Пройдено'], ['played', 'Играл'], ['playing', 'Играю сейчас'], ['shelved', 'Отложено'], ['dropped', 'Брошено'], ['backlog', 'Бэклог — хочу пройти'], ['unlaunched', 'Есть в Steam, не запускались'], ['wishlist', 'Вишлист — хочу купить']];
 
 // ---------- Данные отчёта (общие для PDF и Word) ----------
 
@@ -74,8 +74,8 @@ export async function buildModel(list, me) {
     if (w.backlog) facts.push(`В бэклоге ${games(w.backlog)}.`);
     model.wish = {
       text: facts.join(' '),
-      fits: w.fits.map((x) => [x.g.title, `${x.g.status === 'wishlist' ? 'вишлист' : 'бэклог'} · есть ${x.pros.slice(0, 3).join(', ')}`]),
-      warns: w.warns.map((x) => [x.g.title, `${x.g.status === 'wishlist' ? 'вишлист' : 'бэклог'} · есть ${x.cons.slice(0, 2).join(', ')}`]),
+      fits: w.fits.map((x) => [x.g.title, `${whereLabel(x.g)} · есть ${x.pros.slice(0, 3).join(', ')}`]),
+      warns: w.warns.map((x) => [x.g.title, `${whereLabel(x.g)} · есть ${x.cons.slice(0, 2).join(', ')}`]),
     };
   }
 

@@ -1,6 +1,6 @@
 // Service worker: позволяет установить приложение и открывать его без интернета.
 // Когда выкладываете новую версию файлов, увеличьте номер ниже.
-const VERSION = 'igroteka-v14';
+const VERSION = 'igroteka-v15';
 
 const SHELL = [
   './',
@@ -18,6 +18,8 @@ const SHELL = [
   './js/report.js',
   './js/desire.js',
   './js/favorites.js',
+  './js/match.js',
+  './js/steam.js',
   './js/feed.js',
   './js/util.js',
   './vendor/supabase.js',

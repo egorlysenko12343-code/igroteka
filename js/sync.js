@@ -115,6 +115,19 @@ export const sync = {
     if (error) { this.profilesMissing = /profiles|42P01|PGRST205/.test(`${error.code} ${error.message}`); console.warn('profile save', error); }
   },
 
+  // Ссылка на профиль Steam хранится в самом аккаунте — одна на всех устройствах
+  get steamProfile() {
+    const m = this.user && this.user.user_metadata;
+    return (m && m.steam_profile) || '';
+  },
+
+  async setSteamProfile(url) {
+    if (!client || !this.user) return;
+    const { data, error } = await client.auth.updateUser({ data: { steam_profile: url || null } });
+    if (error) throw error;
+    if (data && data.user) this.user = data.user;
+  },
+
   // Вызов функции на сервере Supabase (например, game-info — описание и трейлеры из Steam)
   async callFunction(name, body) {
     if (!client) throw new Error('not configured');
@@ -139,6 +152,15 @@ export const sync = {
     this.emit();
   },
 
+  // Дождаться, пока список на устройстве сверится с сервером (например, перед синхронизацией со Steam)
+  async settle() {
+    if (!client || !this.user) return;
+    const wait = async () => { for (let i = 0; i < 400 && running; i++) await new Promise((r) => setTimeout(r, 150)); };
+    await wait();
+    await this.run();
+    await wait();
+  },
+
   // Запуск через пару секунд после изменений
   schedule(ms = 1500) {
     clearTimeout(timer);
@@ -158,6 +180,7 @@ export const sync = {
       await push();
       this.lastSyncAt = new Date().toISOString();
       await store.metaSet('lastSyncAt', this.lastSyncAt);
+      this.pulledFor = this.user && this.user.id; // в этом запуске список уже сверен с сервером
       this.state = 'idle';
       this.error = '';
     } catch (e) {

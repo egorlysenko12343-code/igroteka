@@ -23,6 +23,7 @@
   --st-shelved: #d28e05;
   --st-dropped: #eb6263;
   --st-backlog: #9887ef;
+  --st-unlaunched: #6f8fb8;
   --st-wishlist: #00a888;
   --chart: #338ced;
   --grid: #2a2f3b;
@@ -59,6 +60,7 @@
   --st-shelved: #f2a600;
   --st-dropped: #ec4647;
   --st-backlog: #6a4ce2;
+  --st-unlaunched: #4f6f99;
   --st-wishlist: #00b894;
   --chart: #257de0;
   --grid: #e6e8ee;
@@ -722,3 +724,14 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Steam в настройках */
+.steam-row .input { flex: 1; min-width: 0; }
+.steam-progress { padding: 12px 2px 0; }
+.steam-error { margin: 12px 0 0; }
+.steam-error a { display: inline-block; margin-top: 6px; }
+.steam-last { margin: 10px 0 0 !important; }
+.steam-how { margin-top: 12px; font-size: 14px; color: var(--text-2); }
+.steam-how summary { cursor: pointer; color: var(--text); font-weight: 500; }
+.steam-how ul { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+#steam-section .link-btn { margin-top: 12px; }

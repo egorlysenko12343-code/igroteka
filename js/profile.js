@@ -291,6 +291,7 @@ export function mostWanted(list, r = null, n = 5) {
 export function wishInfo(list, r = null) {
   const wish = list.filter((g) => g.status === 'wishlist');
   const backlog = list.filter((g) => g.status === 'backlog');
+  const unlaunched = list.filter((g) => g.status === 'unlaunched'); // куплено в Steam, но ни разу не запускалось
   const thisYear = new Date().getFullYear();
   const genres = new Map();
   for (const g of wish) for (const gn of g.genres || []) genres.set(gn, (genres.get(gn) || 0) + 1);
@@ -304,12 +305,14 @@ export function wishInfo(list, r = null) {
     warns: [],
   };
   if (r && r.scores && r.scores.size) {
-    const rated = [...wish, ...backlog].map((g) => ({ g, ...fitOf(g, r.scores) }));
+    const rated = [...wish, ...backlog, ...unlaunched].map((g) => ({ g, ...fitOf(g, r.scores) }));
     info.fits = rated.filter((x) => x.score >= 0.1 && x.pros.length).sort((a, b) => b.score - a.score).slice(0, 5);
     info.warns = rated.filter((x) => x.score <= -0.1 && x.cons.length).sort((a, b) => a.score - b.score).slice(0, 3);
   }
   return info;
 }
+
+export const whereLabel = (g) => (g.status === 'wishlist' ? 'вишлист' : g.status === 'unlaunched' ? 'есть в Steam, не запускалась' : 'бэклог');
 
 export function evidence(f) {
   const parts = [games(f.n)];
@@ -442,7 +445,7 @@ export function renderProfile(list, { enrich, onEnrich, onOpen }) {
   if (w && (w.fits.length || w.warns.length)) {
     const row = (x, reason) => h('li', {},
       h('button', { type: 'button', class: 'trait-name link-btn', onclick: () => onOpen && onOpen(x.g.id) }, x.g.title),
-      h('span', { class: 'trait-ev' }, `${x.g.status === 'wishlist' ? 'вишлист' : 'бэклог'} · ${reason}`));
+      h('span', { class: 'trait-ev' }, `${whereLabel(x.g)} · ${reason}`));
     parts.push(h('div', { class: 'profile-cols wish-cols' },
       h('div', { class: 'profile-col good' }, h('h3', {}, 'Из вишлиста и бэклога, скорее всего, зайдут'),
         w.fits.length ? h('ul', { class: 'trait-list' }, w.fits.map((x) => row(x, `есть ${joinRu(x.pros.slice(0, 3))}`)))
