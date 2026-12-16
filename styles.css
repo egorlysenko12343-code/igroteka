@@ -368,6 +368,40 @@ dialog[open] { animation: pop .18s ease-out; }
 .bar { height: 14px; width: calc((100% - 34px) * var(--w)); min-width: 2px; background: var(--chart); border-radius: 0 4px 4px 0; }
 .bar-val { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* Любимые игры: топ-5 крупно */
+.panel.wide { grid-column: 1 / -1; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.panel-head h2 { margin: 0; }
+.fav-hint { margin: -4px 0 14px !important; }
+.fav-card { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.fav-empty { display: flex !important; align-items: center; justify-content: center; border: 2px dashed var(--border); background: transparent; box-shadow: none; color: var(--text-3); }
+.fav-empty .fav-rank { background: var(--surface-2); color: var(--text-2); }
+.fav-card.vacant .fav-rank { background: var(--surface-2); color: var(--text-2); }
+.fav-plus { width: 34px; height: 34px; }
+.fav-plus svg { width: 100%; height: 100%; }
+.fav-card.vacant .fav-hit:hover .fav-cover { border-color: var(--accent); color: var(--accent); }
+.fav-tools { display: flex; gap: 6px; }
+.fav-tool { flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); cursor: pointer; padding: 0; }
+.fav-tool svg { width: 18px; height: 18px; }
+.fav-tool:hover:not(:disabled) { background: var(--surface-2); }
+.fav-tool:disabled { opacity: .35; cursor: default; }
+.fav-panel.editing .fav-cover { outline: 2px solid transparent; }
+.fav-panel.editing .fav-card:not(.empty) .fav-hit:hover .fav-cover { box-shadow: 0 0 0 3px var(--accent), 0 8px 22px rgba(0,0,0,.22); }
+.fav-pick-place { margin-left: auto; flex: none; }
+.fav-top { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+.fav-hit { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.fav-cover { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 12px; overflow: hidden; background: var(--surface-2); box-shadow: 0 6px 18px rgba(0,0,0,.18); transition: transform .15s; }
+.fav-cover img, .fav-cover .ph { width: 100%; height: 100%; object-fit: cover; }
+.fav-hit:hover .fav-cover { transform: translateY(-3px); }
+.fav-rank { position: absolute; left: 8px; top: 8px; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+  font-weight: 800; font-size: 16px; color: #fff; background: rgba(10,12,18,.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.fav-card.rank-1 .fav-rank { background: linear-gradient(135deg, #f7c948, #e8a317); color: #3b2610; }
+.fav-card.rank-2 .fav-rank { background: linear-gradient(135deg, #e6e9ef, #b8bfcc); color: #2a2f3a; }
+.fav-card.rank-3 .fav-rank { background: linear-gradient(135deg, #e7a977, #b8743f); color: #2e1a0c; }
+.fav-card.rank-1 .fav-cover { box-shadow: 0 0 0 3px #f2b62a, 0 8px 22px rgba(0,0,0,.22); }
+.fav-title { font-weight: 600; font-size: 14px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.fav-rest { margin-top: 20px; }
+.fav-rest h3 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 0 0 6px; }
 .best { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .best-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px; border: 0; border-radius: 10px; background: none; text-align: left; color: inherit; }
 .best-row:hover { background: var(--surface-2); }
@@ -650,6 +684,8 @@ a.tile-link:hover { border-color: var(--text-3); text-decoration: none; }
   .tile { padding: 14px; }
   .tile-num { font-size: 24px; }
   .panels { grid-template-columns: 1fr; }
+  .fav-top { grid-template-columns: repeat(5, 132px); overflow-x: auto; padding: 4px 4px 8px; margin: 0 -4px; scroll-snap-type: x mandatory; scroll-padding-left: 4px; }
+  .fav-card { scroll-snap-align: start; }
   .profile-cols { grid-template-columns: 1fr; gap: 16px; }
   .habits dl { grid-template-columns: 1fr; gap: 2px; }
   .habits dd { margin-bottom: 10px; }

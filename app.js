@@ -9,12 +9,13 @@ import { renderProfile } from './profile.js';
 import { PRESETS, presetSvg, avatarEl, fileToAvatar } from './avatars.js';
 import { desireInput, desireMini, DESIRE } from './desire.js';
 import { renderFeed, leaveFeed, feedDataChanged } from './feed.js';
+import { favTop, topCandidates, placeInTop, TOP_SIZE } from './favorites.js';
 import {
   $, $$, h, uid, plural, debounce, fmtDate, todayISO, norm, hashHue,
   ratingText, starsText, saveFile, fileToCover, probeImage, toast, ICONS,
 } from './util.js';
 
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 
 // Запущено ли как приложение для Android (APK), а не в браузере
 const isNativeApp = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
@@ -139,6 +140,7 @@ function render() {
   });
   document.title = `${VIEWS[v]} · Игротека`;
   if (document.body.dataset.view === 'feed' && v !== 'feed') leaveFeed();
+  if (v !== 'stats') favUi.editing = false;
   document.body.dataset.view = v;
   const root = $('#view');
   if (v === 'feed') { listCtx = null; renderFeedView(root); }
@@ -769,7 +771,97 @@ function renderStatsView(root) {
     onOpen: (id) => openEditor(store.games.get(id)),
     cover: coverEl,
     actions: store.visible().length ? reportButtons() : null,
+    favs: favControls(root),
   });
+}
+
+// ----- Любимые игры: свой порядок в топ-5 -----
+
+const favUi = { editing: false };
+
+// Сохранить новый топ: ids — 5 мест (id игры или null). У остальных игр место снимается.
+async function saveTop(ids) {
+  const want = new Map(ids.map((id, i) => [id, i + 1]).filter(([id]) => id));
+  const recs = [];
+  for (const g of store.visible()) {
+    const top = want.get(g.id) || 0;
+    if ((g.top || 0) === top) continue;
+    recs.push({ ...g, top });
+  }
+  if (!recs.length) return;
+  await store.saveMany(recs);
+  sync.schedule();
+}
+
+function favControls(root) {
+  const rerender = () => renderStatsView(root);
+  return {
+    editing: favUi.editing,
+    toggle: async (ids, manual) => {
+      if (!favUi.editing && !manual && ids.some(Boolean)) await saveTop(ids); // закрепляем то, что было подобрано само
+      favUi.editing = !favUi.editing;
+      rerender();
+    },
+    move: (ids, i, d) => {
+      const j = i + d;
+      if (j < 0 || j >= TOP_SIZE) return;
+      const next = ids.slice();
+      [next[i], next[j]] = [next[j], next[i]];
+      saveTop(next);
+    },
+    remove: (ids, i) => {
+      const next = ids.slice();
+      next[i] = null;
+      saveTop(next);
+    },
+    pick: (rank, ids) => openTopPicker(rank, ids),
+  };
+}
+
+function openTopPicker(rank, ids) {
+  const d = $('#modal2');
+  const all = topCandidates(store.visible());
+  const placeOf = new Map(ids.map((id, i) => [id, i + 1]).filter(([id]) => id));
+  const input = h('input', { type: 'search', class: 'search-input', placeholder: 'Название игры', autocomplete: 'off', 'aria-label': 'Найти игру в библиотеке' });
+  const results = h('div', { class: 'results' });
+
+  const choose = async (g) => {
+    d.close();
+    await saveTop(placeInTop(ids, rank, g.id));
+  };
+
+  const row = (g) => {
+    const place = placeOf.get(g.id);
+    const sub = [STATUSES[g.status].label, g.year, g.rating ? `${ratingText(g.rating)} из 5` : ''].filter(Boolean).join(' · ');
+    return h('button', { type: 'button', class: 'result', onclick: () => choose(g), 'aria-label': `${g.title}${place ? `, сейчас на ${place} месте` : ''}` },
+      h('span', { class: 'best-cover' }, coverEl(g, 120)),
+      h('span', { class: 'result-text' },
+        h('span', { class: 'result-title' }, g.title),
+        h('span', { class: 'result-sub' }, sub)),
+      place ? h('span', { class: 'tag fav-pick-place' }, place === rank ? 'на этом месте' : `сейчас ${place} место`) : null);
+  };
+
+  const paint = () => {
+    const q = input.value.trim().toLowerCase();
+    const found = q ? all.filter((g) => g.title.toLowerCase().includes(q)) : all;
+    if (!all.length) {
+      results.replaceChildren(h('div', { class: 'results-msg' }, h('p', {}, 'В библиотеке пока нет игр. Отметьте игру пройденной или начатой — и её можно будет поставить в топ.')));
+    } else if (!found.length) {
+      results.replaceChildren(h('div', { class: 'results-msg' }, h('p', {}, 'В библиотеке нет такой игры.')));
+    } else {
+      results.replaceChildren(...found.map(row));
+    }
+  };
+  input.addEventListener('input', paint);
+  paint();
+
+  d.replaceChildren(h('div', { class: 'sheet search-sheet' },
+    sheetHead(`${rank} место в топе`, d),
+    h('div', { class: 'sheet-body' },
+      h('div', { class: 'search' }, h('span', { class: 'search-icon', html: ICONS.search }), input),
+      results)));
+  showDialog(d);
+  if (matchMedia('(pointer: fine)').matches) setTimeout(() => input.focus(), 30);
 }
 
 // ----- Лента «Для вас» -----

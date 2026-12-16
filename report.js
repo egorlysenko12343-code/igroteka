@@ -6,6 +6,7 @@ import { STATUSES } from './store.js';
 import { analyze, wishInfo, evidence, habits, mostWanted, TYPE_NAMES } from './profile.js';
 import { faceSvg, DESIRE } from './desire.js';
 import { presetSvg } from './avatars.js';
+import { favTop } from './favorites.js';
 
 const games = (n) => `${n} ${plural(n, ['игра', 'игры', 'игр'])}`;
 const r5 = (r10) => `${ratingText(r10)}/5`;
@@ -49,7 +50,7 @@ export async function buildModel(list, me) {
     profile: null,
     wish: null,
     charts: [],
-    best: [],
+    favs: null,
     groups: [],
   };
 
@@ -113,8 +114,14 @@ export async function buildModel(list, me) {
   }
   if (w.genres.length && w.genres[0][1] >= 2) model.charts.push({ title: 'Что лежит в вишлисте', ...barChart(top(w.genres, 6)) });
 
-  model.best = rated.filter((g) => g.status === 'completed').sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || '')).slice(0, 10)
-    .map((g) => [g.title, r5(g.rating), g.year ? String(g.year) : '']);
+  // Любимые игры: топ-5 в том порядке, который выбрал человек, и остальные с сердечком
+  const ft = favTop(lib);
+  const row = (g) => [g.title, g.rating ? r5(g.rating) : '', g.year ? String(g.year) : ''];
+  model.favs = ft.empty ? null : {
+    auto: !ft.manual,
+    top: ft.slots.map((g, i) => (g ? [i + 1, ...row(g)] : null)).filter(Boolean),
+    rest: ft.rest.map(row),
+  };
 
   const byTitle = (a, b) => a.title.localeCompare(b.title, 'ru');
   for (const [st, title] of GROUPS) {
@@ -312,6 +319,29 @@ export async function makePdf(model) {
     content.push({ text: model.profileNote, style: 'muted', margin: [0, 0, 0, 8] });
   }
 
+  if (model.favs) {
+    const f = model.favs;
+    content.push({ text: 'Любимые игры', style: 'h2' });
+    if (f.auto) content.push({ text: 'Места расставлены автоматически: пройденные игры с сердечком и лучшими оценками.', style: 'muted', margin: [0, 0, 0, 6] });
+    content.push({
+      table: {
+        widths: [30, '*', 46, 34],
+        body: f.top.map(([n, t, r, y]) => [
+          { text: String(n), fontSize: 18, bold: true, color: n === 1 ? '#d18a00' : ACCENT, alignment: 'center' },
+          { text: t, fontSize: 13, bold: true, margin: [0, 3, 0, 0] },
+          { text: r, bold: true, margin: [0, 4, 0, 0] },
+          { text: y, style: 'muted', margin: [0, 4, 0, 0] },
+        ]),
+      },
+      layout: { hLineWidth: () => 0, vLineWidth: () => 0, fillColor: (i) => (f.top[i] && f.top[i][0] === 1 ? '#fff6dd' : SOFT), paddingTop: () => 6, paddingBottom: () => 6 },
+      margin: [0, 0, 0, 8],
+    });
+    if (f.rest.length) {
+      content.push({ text: 'Ещё с сердечком', style: 'h3' });
+      content.push({ table: { widths: ['*', 46, 34], body: f.rest.map(([t, r, y]) => [t, { text: r, bold: true }, { text: y, style: 'muted' }]) }, layout: 'lightHorizontalLines', margin: [0, 0, 0, 10] });
+    }
+  }
+
   if (model.wanted) {
     content.push({ text: 'Самые желанные игры', style: 'h2' });
     content.push({
@@ -340,11 +370,6 @@ export async function makePdf(model) {
       const width = 500;
       content.push({ stack: [{ text: ch.title, style: 'h3' }, { image: ch.png, width, height: (width * ch.h) / ch.w }], unbreakable: true, margin: [0, 0, 0, 14] });
     }
-  }
-
-  if (model.best.length) {
-    content.push({ text: 'Лучшие игры', style: 'h2' });
-    content.push({ table: { widths: [18, '*', 50, 40], body: model.best.map(([t, r, y], i) => [{ text: `${i + 1}.`, style: 'muted' }, t, { text: r, bold: true }, { text: y, style: 'muted' }]) }, layout: 'lightHorizontalLines', margin: [0, 0, 0, 10] });
   }
 
   if (model.groups.length) {
@@ -455,6 +480,22 @@ export async function makeDocx(model) {
     ch.push(P(model.profileNote, { color: INK2 }));
   }
 
+  if (model.favs) {
+    const f = model.favs;
+    ch.push(H('Любимые игры', D.HeadingLevel.HEADING_1));
+    if (f.auto) ch.push(P('Места расставлены автоматически: пройденные игры с сердечком и лучшими оценками.', { color: INK2 }));
+    ch.push(table(f.top.map(([n, tt, r, y]) => [
+      cell(String(n), { bold: true, size: 36, color: n === 1 ? '#d18a00' : ACCENT, width: 700, align: D.AlignmentType.CENTER, fill: n === 1 ? '#fff6dd' : SOFT }),
+      cell(tt, { bold: true, size: 26, fill: n === 1 ? '#fff6dd' : SOFT }),
+      cell(r, { bold: true, width: 1000, fill: n === 1 ? '#fff6dd' : SOFT }),
+      cell(y, { color: INK2, width: 900, fill: n === 1 ? '#fff6dd' : SOFT }),
+    ]), { widths: [700, 6600, 1000, 900], borders: { ...noBorders, insideHorizontal: { style: D.BorderStyle.SINGLE, size: 12, color: 'FFFFFF' } } }));
+    if (f.rest.length) {
+      ch.push(H('Ещё с сердечком', D.HeadingLevel.HEADING_2));
+      ch.push(table(f.rest.map(([tt, r, y]) => [cell(tt), cell(r, { bold: true, width: 1000 }), cell(y, { color: INK2, width: 900 })]), { widths: [7300, 1000, 900] }));
+    }
+  }
+
   if (model.wanted) {
     ch.push(H('Самые желанные игры', D.HeadingLevel.HEADING_1));
     ch.push(table(model.wanted.map((x, i) => [
@@ -485,11 +526,6 @@ export async function makeDocx(model) {
       const width = 600;
       ch.push(new D.Paragraph({ spacing: { after: 200 }, children: [img(c.png, width, Math.round((width * c.h) / c.w))] }));
     }
-  }
-
-  if (model.best.length) {
-    ch.push(H('Лучшие игры', D.HeadingLevel.HEADING_1));
-    ch.push(table(model.best.map(([tt, r, y], i) => [cell(`${i + 1}.`, { color: INK2, width: 600 }), cell(tt), cell(r, { bold: true, width: 1000 }), cell(y, { color: INK2, width: 900 })]), { widths: [600, 6700, 1000, 900] }));
   }
 
   if (model.groups.length) {
